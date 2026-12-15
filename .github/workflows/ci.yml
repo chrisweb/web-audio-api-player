@@ -24,10 +24,11 @@ jobs:
           - os: windows-latest
             node: 26
     env:
-      # firefox and webkit need an audio output device, which the Linux runners get from
-      # PulseAudio (see below), the Windows runners have none (and Playwright's WebKit
-      # for Windows has no Web Audio API), so Windows only runs chromium
-      PLAYWRIGHT_BROWSERS: ${{ matrix.os == 'ubuntu-latest' && 'chromium,firefox,webkit' || 'chromium' }}
+      # firefox needs an audio output device, which the Linux runners get from PulseAudio
+      # (see below), the Windows runners have none, so Windows only runs chromium.
+      # webkit isn't tested in CI: with the virtual output its audio clock runs at a
+      # fraction of real time, and Playwright's WebKit for Windows has no Web Audio API
+      PLAYWRIGHT_BROWSERS: ${{ matrix.os == 'ubuntu-latest' && 'chromium,firefox' || 'chromium' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -37,13 +38,15 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - name: Install the Playwright browsers
-        run: npx playwright install --with-deps ${{ matrix.os == 'ubuntu-latest' && 'chromium firefox webkit' || 'chromium' }}
+        run: npx playwright install --with-deps ${{ matrix.os == 'ubuntu-latest' && 'chromium firefox' || 'chromium' }}
       - name: Start a virtual audio output device
         if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get update
           sudo apt-get install -y pulseaudio
           pulseaudio --start --exit-idle-time=-1
+          # an idle device gets suspended and needs time to start again, keep it running
+          pactl unload-module module-suspend-on-idle || true
           pactl load-module module-null-sink sink_name=virtual_output
           pactl set-default-sink virtual_output
       - run: npm test

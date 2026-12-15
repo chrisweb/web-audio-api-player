@@ -19,6 +19,11 @@ for (const browserName of browserNames()) {
                 const advanced = await evaluateInPage(page, async () => {
                     const context = new AudioContext()
                     await context.resume()
+                    // the audio output can need a moment to start (the virtual output device of CI runners)
+                    const waitStart = performance.now()
+                    while (context.currentTime === 0 && performance.now() - waitStart < 3000) {
+                        await sleep(10)
+                    }
                     const start = context.currentTime
                     await sleep(500)
                     return context.currentTime - start
