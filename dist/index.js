@@ -810,7 +810,7 @@ class PlayerCore {
         this.setPositionInSeconds(soundPositionInSeconds, sound);
     }
     async setPositionInSeconds(soundPositionInSeconds, sound) {
-        let currentSound = null;
+        let currentSound;
         if (typeof sound !== 'undefined') {
             currentSound = sound;
         }
@@ -1115,7 +1115,7 @@ class PlayerCore {
                 }
             }
             catch (error) {
-                throw new Error(error);
+                throw new Error(String(error), { cause: error });
             }
         }
     }

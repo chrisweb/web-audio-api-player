@@ -344,7 +344,7 @@ export class PlayerCore {
 
     public async setPositionInSeconds(soundPositionInSeconds: number, sound?: ISound): Promise<void> {
 
-        let currentSound: ISound = null;
+        let currentSound: ISound;
 
         if (typeof sound !== 'undefined') {
             currentSound = sound;
@@ -740,7 +740,7 @@ export class PlayerCore {
                 }
 
             } catch (error) {
-                throw new Error(error);
+                throw new Error(String(error), { cause: error });
             }
         }
 

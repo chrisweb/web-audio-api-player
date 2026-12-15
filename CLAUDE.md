@@ -11,6 +11,14 @@ UI-agnostic audio player library for the browser (TypeScript, ESM, no runtime de
 - `npm run lint`: ESLint over `src` and both example packages (the examples have no lint config of their own)
 - `npx tsc --noEmit -p .`: type check only, without touching `dist/`
 
+### Updating dependencies
+
+Never use `npm audit fix`, `overrides` or lock-file-only changes. Bump exact versions in `package.json` (no `^`) and run `npm install`. If an advisory remains in an indirect package, report which dependency pulls it in.
+
+TypeScript stays on 6.0.x for now. TypeScript 7 (the native compiler) no longer exports the JS compiler API, which `typescript-eslint` (peer `<6.1.0`) and `@rollup/plugin-typescript` need. The examples use the same version. TypeScript 6 turns `strict` on by default, so every tsconfig sets `"strict": false` explicitly until the code gets refactored for strict mode.
+
+### Testing
+
 There are no tests and no test runner. Verify behaviour by running the simple player example in a browser.
 
 ### Running the example
