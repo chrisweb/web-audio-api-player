@@ -15,6 +15,8 @@ UI-agnostic audio player library for the browser (TypeScript, ESM, no runtime de
 
 Never use `npm audit fix`, `overrides` or lock-file-only changes. Bump exact versions in `package.json` (no `^`) and run `npm install`. If an advisory remains in an indirect package, report which dependency pulls it in.
 
+A dependency update always includes the example packages (`examples/simple-player/client` and `server`), they have their own `package.json` and lockfile.
+
 TypeScript stays on 6.0.x for now. TypeScript 7 (the native compiler) no longer exports the JS compiler API, which `typescript-eslint` (peer `<6.1.0`) and `@rollup/plugin-typescript` need. The examples use the same version. TypeScript 6 turns `strict` on by default, so every tsconfig sets `"strict": false` explicitly until the code gets refactored for strict mode.
 
 ### Testing
