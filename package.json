@@ -36,8 +36,9 @@
     "type": "module",
     "scripts": {
         "build": "rollup --config rollup.config.ts --configPlugin typescript --configImportAttributesKey with",
-        "lint": "npx eslint src/**/* examples/simple-player/client/**/* examples/simple-player/server/**/*",
-        "watch": "npm run build -- --watch"
+        "lint": "eslint . --max-warnings 0",
+        "watch": "npm run build -- --watch",
+        "typecheck": "tsc --noEmit"
     },
     "devDependencies": {
         "@eslint/js": "10.0.1",
