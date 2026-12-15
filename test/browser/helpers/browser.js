@@ -13,8 +13,11 @@ export const BUILDS = ['index.js', 'index.min.js']
 
 const BROWSER_TYPES = { chromium, firefox, webkit }
 
+// allow playback without a user gesture
+// (webkit is not listed: Playwright's WebKit for Windows has no Web Audio API at all)
 const LAUNCH_OPTIONS = {
     chromium: { args: ['--autoplay-policy=no-user-gesture-required'] },
+    firefox: { firefoxUserPrefs: { 'media.autoplay.default': 0, 'media.autoplay.blocking_policy': 0 } },
 }
 
 export function browserNames() {
