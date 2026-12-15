@@ -41,8 +41,18 @@ export async function launch(browserName) {
     }
 }
 
+// contexts opened by the current test, closed by closePages() after each test,
+// so sounds of earlier tests don't keep playing (and using CPU) during later ones
+const openContexts = []
+
+export async function closePages() {
+    const contexts = openContexts.splice(0)
+    await Promise.all(contexts.map((context) => context.close()))
+}
+
 export async function openPlayerPage(browser, build) {
     const context = await browser.newContext()
+    openContexts.push(context)
     const page = await context.newPage()
     const errors = []
     page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`))
@@ -71,6 +81,14 @@ export async function openPlayerPage(browser, build) {
     }
 
     return { page, context, errors, countListeners }
+}
+
+// opens a player page and runs pageFunction(arg) in it, returns its result
+// together with everything openPlayerPage returns
+export async function runInPlayerPage(browser, build, pageFunction, arg) {
+    const opened = await openPlayerPage(browser, build)
+    const result = await opened.page.evaluate(pageFunction, arg)
+    return { ...opened, result }
 }
 
 export function near(actual, expected, tolerance = 0.3) {
