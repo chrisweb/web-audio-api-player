@@ -40,7 +40,10 @@
         "watch": "npm run build -- --watch",
         "typecheck": "tsc --noEmit",
         "test-browser": "node --test \"test/browser/*.test.js\"",
-        "test": "npm run build && npm run typecheck && npm run test-browser"
+        "test": "npm run build && npm run typecheck && npm run test-browser",
+        "example-install": "npm ci --prefix examples/simple-player/client && npm ci --prefix examples/simple-player/server",
+        "example-build": "npm run build --prefix examples/simple-player/client && npm run build --prefix examples/simple-player/server",
+        "test-example": "npm run build && npm run example-build && node --test \"test/example/*.test.js\""
     },
     "devDependencies": {
         "@eslint/js": "10.0.1",
