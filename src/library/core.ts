@@ -688,8 +688,12 @@ export class PlayerCore {
         if (this._options.loadPlayerMode === PlayerCore.PLAYER_MODE_AJAX) {
             await this._playAudioBuffer(sound);
         } else if (this._options.loadPlayerMode === PlayerCore.PLAYER_MODE_AUDIO) {
+            const stateBeforePlay = sound.state;
             const hasStarted = await this._playMediaElementAudio(sound);
-            if (!hasStarted) {
+            // a pause(), stop() or another play() can happen while play() is
+            // pending: Chrome then rejects play() (hasStarted is false), Firefox
+            // may still resolve it, either way that call has set the state
+            if (!hasStarted || sound.state !== stateBeforePlay) {
                 return;
             }
         }
