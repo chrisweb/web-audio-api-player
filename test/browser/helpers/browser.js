@@ -38,7 +38,9 @@ export function evaluateInPage(page, pageFunction, arg) {
 // allow playback without a user gesture
 // (webkit is not listed: Playwright's WebKit for Windows has no Web Audio API at all)
 const LAUNCH_OPTIONS = {
-    chromium: { args: ['--autoplay-policy=no-user-gesture-required'] },
+    // --disable-audio-output: chromium plays into its own silent output, which runs at real
+    // time on every machine (through PulseAudio on CI its clock froze in the first tests)
+    chromium: { args: ['--autoplay-policy=no-user-gesture-required', '--disable-audio-output'] },
     firefox: { firefoxUserPrefs: { 'media.autoplay.default': 0, 'media.autoplay.blocking_policy': 0 } },
 }
 
