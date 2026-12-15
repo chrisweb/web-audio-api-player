@@ -13,6 +13,28 @@ export const BUILDS = ['index.js', 'index.min.js']
 
 const BROWSER_TYPES = { chromium, firefox, webkit }
 
+// a browser without an audio output (CI runners) can wait forever, for example in
+// AudioContext.resume(): fail the test with a clear message instead of hanging
+const EVALUATE_TIMEOUT = 15000
+const LAUNCH_TIMEOUT = 30000
+
+function withTimeout(promise, milliseconds, what) {
+    // the original promise may still reject later (when its page gets closed), handle that
+    promise.catch(() => {})
+    let timer
+    const timeout = new Promise((resolve, reject) => {
+        timer = setTimeout(() => {
+            reject(new Error(`${what} did not finish within ${milliseconds / 1000}s (no audio output on this machine?)`))
+        }, milliseconds)
+    })
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
+}
+
+// page.evaluate() with a time limit
+export function evaluateInPage(page, pageFunction, arg) {
+    return withTimeout(page.evaluate(pageFunction, arg), EVALUATE_TIMEOUT, 'the test code in the page')
+}
+
 // allow playback without a user gesture
 // (webkit is not listed: Playwright's WebKit for Windows has no Web Audio API at all)
 const LAUNCH_OPTIONS = {
@@ -35,7 +57,7 @@ export function browserNames() {
 
 export async function launch(browserName) {
     try {
-        return await BROWSER_TYPES[browserName].launch({ headless: true, ...LAUNCH_OPTIONS[browserName] })
+        return await BROWSER_TYPES[browserName].launch({ headless: true, timeout: LAUNCH_TIMEOUT, ...LAUNCH_OPTIONS[browserName] })
     } catch (error) {
         if (/Executable doesn't exist/i.test(error.message)) {
             throw new Error(`${browserName} is not installed, run: npx playwright install ${browserName}`, { cause: error })
@@ -90,7 +112,7 @@ export async function openPlayerPage(browser, build) {
 // together with everything openPlayerPage returns
 export async function runInPlayerPage(browser, build, pageFunction, arg) {
     const opened = await openPlayerPage(browser, build)
-    const result = await opened.page.evaluate(pageFunction, arg)
+    const result = await evaluateInPage(opened.page, pageFunction, arg)
     return { ...opened, result }
 }
 

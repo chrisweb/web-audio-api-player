@@ -1,6 +1,6 @@
 import { describe, test, before, after, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { MODES, BUILDS, browserNames, launch, openPlayerPage, runInPlayerPage, closePages, near } from './helpers/browser.js'
+import { MODES, BUILDS, browserNames, launch, openPlayerPage, evaluateInPage, runInPlayerPage, closePages, near } from './helpers/browser.js'
 
 const PLAYING = 'sound_state_playing'
 const PAUSED = 'sound_state_paused'
@@ -16,7 +16,7 @@ for (const browserName of browserNames()) {
 
             test('the browser plays audio', async () => {
                 const { page, errors } = await openPlayerPage(browser, build)
-                const advanced = await page.evaluate(async () => {
+                const advanced = await evaluateInPage(page, async () => {
                     const context = new AudioContext()
                     await context.resume()
                     const start = context.currentTime

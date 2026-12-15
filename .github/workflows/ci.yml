@@ -24,8 +24,10 @@ jobs:
           - os: windows-latest
             node: 26
     env:
-      # Playwright's WebKit for Windows has no Web Audio API, so webkit only runs on Linux
-      PLAYWRIGHT_BROWSERS: ${{ matrix.os == 'ubuntu-latest' && 'chromium,firefox,webkit' || 'chromium,firefox' }}
+      # firefox and webkit need an audio output device, which the Linux runners get from
+      # PulseAudio (see below), the Windows runners have none (and Playwright's WebKit
+      # for Windows has no Web Audio API), so Windows only runs chromium
+      PLAYWRIGHT_BROWSERS: ${{ matrix.os == 'ubuntu-latest' && 'chromium,firefox,webkit' || 'chromium' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -35,7 +37,15 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - name: Install the Playwright browsers
-        run: npx playwright install --with-deps ${{ matrix.os == 'ubuntu-latest' && 'chromium firefox webkit' || 'chromium firefox' }}
+        run: npx playwright install --with-deps ${{ matrix.os == 'ubuntu-latest' && 'chromium firefox webkit' || 'chromium' }}
+      - name: Start a virtual audio output device
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=virtual_output
+          pactl set-default-sink virtual_output
       - run: npm test
       # the build is part of the repository, it has to match the source
       - name: Verify that dist is up to date
