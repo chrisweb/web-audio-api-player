@@ -8,8 +8,14 @@ UI-agnostic audio player library for the browser (TypeScript, ESM, no runtime de
 
 - `npm run build`: bundles `src/index.ts` into `dist/index.js`, `dist/index.min.js` (terser, strips `console.*`) and the `.d.ts` files
 - `npm run watch`: rebuild on change
-- `npm run lint`: ESLint over `src` and both example packages (the examples have no lint config of their own)
-- `npx tsc --noEmit -p .`: type check only, without touching `dist/`
+- `npm run lint`: ESLint over the whole repository (library, tests, examples), warnings fail it
+- `npm run typecheck`: type check only, without touching `dist/`
+- `npm test`: build, type check, browser tests
+- `npm run test-browser`: the browser tests only, against the current `dist/` (run `npm run build` first after a source change)
+- `npm run example-install` (once), then `npm run test-example`: builds the library and the simple player example, tests the example's UI
+- a single test: `node --test --test-name-pattern="seek while paused" "test/browser/*.test.js"`
+- Playwright browsers: `npx playwright install chromium firefox` (once, and after updating `playwright`)
+- Firefox too: `PLAYWRIGHT_BROWSERS=chromium,firefox npm run test-browser` (bash syntax)
 
 ### Updating dependencies
 
@@ -21,11 +27,18 @@ TypeScript stays on 6.0.x for now. TypeScript 7 (the native compiler) no longer 
 
 ### Testing
 
-There are no tests and no test runner. Verify behaviour by running the simple player example in a browser.
+`node:test` files drive real browsers with Playwright, there are no unit tests yet (they come with the 6.0 rewrite, see #31).
+
+- `test/browser/`: the library's behaviour through its public API, every test in both player modes and against both builds (`dist/index.js` and `dist/index.min.js`). No server: `page.route` serves a blank page and the build on the fake origin `http://player.test`, sounds are WAV tones generated in the page (`test/browser/helpers/page-helpers.js`). Tests wait for the playing state (`waitPlaying`) before they measure time, because `play()` resolves before playback starts in audio mode. `snap()` returns the reported time (`t`) and the real audio position (`real`, from recorded `AudioBufferSourceNode.start()` offsets in ajax mode), check both. Any page error or `console.error` fails a test.
+- Browsers: Chromium by default, set `PLAYWRIGHT_BROWSERS` (comma separated: `chromium`, `firefox`, `webkit`) for others. Chromium runs with `--disable-audio-output` (its own silent output, real time on every machine). Firefox needs an audio output device: on machines without one (GitHub's runners) its tests hang, most likely in `AudioContext.resume()`. WebKit isn't used: Playwright's WebKit for Windows has no Web Audio API, and on Linux with a virtual output its audio clock runs far too slow. The listener counts use the DevTools protocol and only run in Chromium.
+- Time limits: page code gets 15s (`evaluateInPage`), a browser launch 30s, so a hang fails one test with a clear message. `--test-timeout=600000` is only a backstop: in `node:test` it also applies to whole test files.
+- `test/example/`: starts the built simple player server on a free port and drives its UI like a user, in audio mode and in ajax mode (by rewriting the served `client/bootstrap.js`). It always stops the server, also when a test fails.
+- CI (`.github/workflows/ci.yml`): lint, `npm test`, `git diff --exit-code -- dist` (the committed build must match the source), the example test, on Node 22, 24, 26 (Ubuntu: Chromium and Firefox, with a PulseAudio null sink as audio output) and 26 (Windows: Chromium only, the runners have no audio device). Each job stops after 30 minutes.
+- A bug fix comes with a test that fails without the fix. When adding a test, check that it fails against a build with the bug (for example `git show <old commit>:dist/index.js > dist/index.js`, run, then `git checkout dist/index.js`).
 
 ### Running the example
 
-`examples/simple-player` has two separate packages, `client` and `server`, each with its own `package.json` and lockfile. Build the library first, then in each folder run `npm i` and `npm run build`, then `npm run start` in `server` and open http://127.0.0.1:35000/.
+`examples/simple-player` has two separate packages, `client` and `server`, each with its own `package.json` and lockfile. Build the library first, then `npm run example-install` and `npm run example-build` (or `npm i` and `npm run build` in each folder), then `npm run start` in `server` and open http://127.0.0.1:35000/ (the server reads the `PORT` environment variable, the client uses relative URLs).
 
 The client imports the library straight from the root `dist/`, not from npm or `src/`, so library changes only show up there after a root build. The server serves `dist/` and `assets/` from the root and answers range requests on `/music/:song`.
 
@@ -57,7 +70,7 @@ Audio graph: `source node → sound.gainNode (always 1) → player gain node (vo
 
 `_onEnded()` fires differently per mode: the audio element only triggers `onended` at the real end, while an `AudioBufferSourceNode` also triggers it when the player stops it to pause, stop, seek or switch sounds. That event can arrive after the next node got started, so in ajax mode only an event from the sound's current `sourceNode` counts as the end of the sound. Seeking in ajax mode relies on the other events: `setPositionInSeconds()` sets the state to `SEEKING` and stops the node, and the late `onended` of that node makes `_onEnded()` restart playback at the new position. A sound that reaches its end gets reset to `STOPPED` before the next one plays.
 
-In audio mode `audioElement.play()` rejects with an `AbortError` when a pause or another load interrupts it. `_play()` then returns without changing the state, because the interrupting call already set it.
+In audio mode a pause, a stop or another load can interrupt a pending `audioElement.play()`. Chrome rejects it with an `AbortError`, Firefox may still resolve it. Either way `_play()` returns without changing the state, because the interrupting call already set it (it compares the state before and after the `play()`).
 
 ### Conventions
 
