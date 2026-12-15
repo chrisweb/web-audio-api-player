@@ -49,4 +49,21 @@ export default defineConfig([
             globals: globals.node,
         },
     },
+    {
+        // functions passed to page.evaluate() run in the browser page, where
+        // test/browser/helpers/page-helpers.js defined these globals
+        name: 'project/browser-tests',
+        files: ['test/**/*.test.js'],
+        languageOptions: {
+            globals: {
+                ...globals.browser,
+                sleep: 'readonly',
+                waitPlaying: 'readonly',
+                makeWav: 'readonly',
+                wavUrl: 'readonly',
+                hide: 'readonly',
+                snap: 'readonly',
+            },
+        },
+    },
 ]);
