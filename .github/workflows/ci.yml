@@ -13,6 +13,8 @@ jobs:
   test:
     name: Node.js ${{ matrix.node }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # a browser test waiting for something that never happens must not run for hours
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
