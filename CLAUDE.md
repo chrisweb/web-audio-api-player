@@ -53,7 +53,9 @@ Audio graph: `source node → sound.gainNode (always 1) → player gain node (vo
 
 `sound.state` has to be set *before* calling `_stop()`, which only resets and disconnects the sound when the state is `STOPPED`.
 
-`_onEnded()` fires differently per mode: an `AudioBufferSourceNode` also triggers `onended` when it is stopped by a pause or seek, while the audio element only triggers it at the real end. The handler tells them apart by `sound.state`. Seeking in ajax mode relies on this: `setPositionInSeconds()` sets the state to `SEEKING` and stops the node, and `_onEnded()` then restarts playback at the new position.
+`_onEnded()` fires differently per mode: the audio element only triggers `onended` at the real end, while an `AudioBufferSourceNode` also triggers it when the player stops it to pause, stop, seek or switch sounds. That event can arrive after the next node got started, so in ajax mode only an event from the sound's current `sourceNode` counts as the end of the sound. Seeking in ajax mode relies on the other events: `setPositionInSeconds()` sets the state to `SEEKING` and stops the node, and the late `onended` of that node makes `_onEnded()` restart playback at the new position. A sound that reaches its end gets reset to `STOPPED` before the next one plays.
+
+In audio mode `audioElement.play()` rejects with an `AbortError` when a pause or another load interrupts it. `_play()` then returns without changing the state, because the interrupting call already set it.
 
 ### Conventions
 
@@ -62,4 +64,16 @@ Audio graph: `source node → sound.gainNode (always 1) → player gain node (vo
 - The README is the API documentation. Update its options, functions and sound attributes sections when the public API changes.
 - Internal members are `protected` with a `_` prefix. Interfaces start with `I` (enforced as a lint warning).
 - TypeScript `strict` is off, and `null` is used throughout for "not set".
-- Commits related to a GitHub issue start with `#ISSUE_NUMBER`.
+
+## Releases
+
+Every release follows these steps:
+
+1. Make sure there is a ticket (a GitHub issue) that explains everything that is in the release.
+2. Work on a ticket branch, never directly on `main`. Branch names are descriptive snake_case (`tests_ci_and_bug_fixes`), commit messages start with the ticket number (`#4 add tests`).
+3. Merge into `main` only when everything is fully tested, for a stable release. For a beta release, merge into the `beta` branch.
+4. The user publishes the releases on npm manually: never run `npm publish`.
+5. After a release, publish a release note on GitHub with its releases tool (`gh release create`).
+6. When the stable release is done, mark the ticket as resolved, with a reference to the PR (closes PR #XY).
+
+In the PR description, refer to the ticket with `refs #N`, not `closes #N`: GitHub closes a ticket as soon as a PR with `closes #N` gets merged into `main`, which is before the release is done.
