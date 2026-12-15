@@ -58,6 +58,7 @@ export declare class PlayerCore {
     protected _postMuteVolume: number;
     protected _postVisibilityHiddenPlaying: boolean;
     protected _options: ICoreOptions;
+    protected _visibilityChangeListener: () => void;
     static readonly WHERE_IN_QUEUE_AT_END = "append";
     static readonly WHERE_IN_QUEUE_AT_START = "prepend";
     static readonly AFTER_LOADING_SEEK = "after_loading_seek";
@@ -101,7 +102,7 @@ export declare class PlayerCore {
     protected _playMediaElementAudio(sound: ISound): Promise<void>;
     protected _triggerSoundCallbacks(sound: ISound): void;
     protected _progressTrigger: (sound: ISound, timestamp: DOMHighResTimeStamp) => void;
-    protected _onEnded(): Promise<void>;
+    protected _onEnded(event: Event): Promise<void>;
     protected _getSoundFromQueue({ whichSound, updateIndex }?: IGetSoundFromQueue): ISound;
     protected _findSoundById({ soundId }: IFindSoundById): [ISound, number];
     protected _findBestSource(soundSource: (ISoundSource)[] | ISoundSource): IFindBestSourceResponse;

@@ -54,6 +54,10 @@ export class PlayerAudio {
     protected _mediaElementAudioSourceNode: MediaElementAudioSourceNode = null;
     protected _isAudioUnlocked: boolean = false;
     protected _isAudioUnlocking: boolean = false;
+    // the same function reference is needed to add and to remove the listeners
+    protected _unlockAudioListener = (): Promise<void> => {
+        return this.unlockAudio();
+    };
 
     constructor(options: IAudioOptions) {
 
@@ -117,11 +121,11 @@ export class PlayerAudio {
     protected _addFirstUserInteractionEventListeners(): void {
 
         if (this._options.unlockAudioOnFirstUserInteraction) {
-            document.addEventListener('keydown', this.unlockAudio.bind(this));
-            document.addEventListener('mousedown', this.unlockAudio.bind(this));
-            document.addEventListener('pointerdown', this.unlockAudio.bind(this));
-            document.addEventListener('pointerup', this.unlockAudio.bind(this));
-            document.addEventListener('touchend', this.unlockAudio.bind(this));
+            document.addEventListener('keydown', this._unlockAudioListener);
+            document.addEventListener('mousedown', this._unlockAudioListener);
+            document.addEventListener('pointerdown', this._unlockAudioListener);
+            document.addEventListener('pointerup', this._unlockAudioListener);
+            document.addEventListener('touchend', this._unlockAudioListener);
         }
 
     }
@@ -129,11 +133,11 @@ export class PlayerAudio {
     protected _removeFirstUserInteractionEventListeners(): void {
 
         if (this._options.unlockAudioOnFirstUserInteraction) {
-            document.removeEventListener('keydown', this.unlockAudio.bind(this));
-            document.removeEventListener('mousedown', this.unlockAudio.bind(this));
-            document.removeEventListener('pointerdown', this.unlockAudio.bind(this));
-            document.removeEventListener('pointerup', this.unlockAudio.bind(this));
-            document.removeEventListener('touchend', this.unlockAudio.bind(this));
+            document.removeEventListener('keydown', this._unlockAudioListener);
+            document.removeEventListener('mousedown', this._unlockAudioListener);
+            document.removeEventListener('pointerdown', this._unlockAudioListener);
+            document.removeEventListener('pointerup', this._unlockAudioListener);
+            document.removeEventListener('touchend', this._unlockAudioListener);
         }
 
     }

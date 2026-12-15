@@ -33,6 +33,7 @@ export declare class PlayerAudio {
     protected _mediaElementAudioSourceNode: MediaElementAudioSourceNode;
     protected _isAudioUnlocked: boolean;
     protected _isAudioUnlocking: boolean;
+    protected _unlockAudioListener: () => Promise<void>;
     constructor(options: IAudioOptions);
     protected _initialize(): void;
     getAudioNodes(): IAudioNodes;
