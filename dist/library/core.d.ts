@@ -99,7 +99,7 @@ export declare class PlayerCore {
     play({ whichSound, playTimeOffset }?: IPlayOptions): Promise<ISound>;
     protected _play(sound: ISound): Promise<void>;
     protected _playAudioBuffer(sound: ISound): Promise<void>;
-    protected _playMediaElementAudio(sound: ISound): Promise<void>;
+    protected _playMediaElementAudio(sound: ISound): Promise<boolean>;
     protected _triggerSoundCallbacks(sound: ISound): void;
     protected _progressTrigger: (sound: ISound, timestamp: DOMHighResTimeStamp) => void;
     protected _onEnded(event: Event): Promise<void>;

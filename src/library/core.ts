@@ -688,7 +688,10 @@ export class PlayerCore {
         if (this._options.loadPlayerMode === PlayerCore.PLAYER_MODE_AJAX) {
             await this._playAudioBuffer(sound);
         } else if (this._options.loadPlayerMode === PlayerCore.PLAYER_MODE_AUDIO) {
-            await this._playMediaElementAudio(sound);
+            const hasStarted = await this._playMediaElementAudio(sound);
+            if (!hasStarted) {
+                return;
+            }
         }
 
         // the AudioBufferSourceNode does not have events (other than onended)
@@ -746,7 +749,8 @@ export class PlayerCore {
 
     }
 
-    protected async _playMediaElementAudio(sound: ISound): Promise<void> {
+    // resolves with false if the playback got interrupted before it started
+    protected async _playMediaElementAudio(sound: ISound): Promise<boolean> {
 
         // MediaElementAudioSourceNode type guard
         if (sound.sourceNode instanceof MediaElementAudioSourceNode) {
@@ -769,9 +773,21 @@ export class PlayerCore {
                 }
             }
 
-            return await sound.audioElement.play();
+            try {
+                await sound.audioElement.play();
+            } catch (error) {
+                // play() got interrupted by a pause() or by loading another
+                // sound (the audio element is shared), the call that
+                // interrupted it has already set the state of the sound
+                if (error instanceof DOMException && error.name === 'AbortError') {
+                    return false;
+                }
+                throw error;
+            }
 
         }
+
+        return true;
 
     }
 
