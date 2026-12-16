@@ -111,8 +111,9 @@ describe('simple player example', () => {
 
             test('play: song 1 plays, play time advances', async () => {
                 await click('js-play-pause-button')
-                const state = await waitUntil((s) => s.playTime >= 2)
-                assert.ok(state.context === 'on' && state.playTime >= 2 && state.track.includes('My World'), JSON.stringify(state))
+                const playing = (s) => s.context === 'on' && s.playTime >= 2 && s.track.includes('My World')
+                const state = await waitUntil(playing)
+                assert.ok(playing(state), JSON.stringify(state))
             })
 
             test('seek to 50% via the progress range', async () => {
@@ -132,26 +133,33 @@ describe('simple player example', () => {
 
             test('resume: continues from the paused position', async () => {
                 await click('js-play-pause-button')
-                const state = await waitUntil((s) => s.playTime >= pausedAt + 2)
-                assert.ok(state.context === 'on' && state.playTime >= pausedAt + 2 && state.playTime <= pausedAt + 5, JSON.stringify({ pausedAt, ...state }))
+                // wait for the complete expected state, never judge a half updated UI
+                const resumed = (s) => s.context === 'on' && s.playTime >= pausedAt + 2 && s.playTime <= pausedAt + 5
+                const state = await waitUntil(resumed)
+                assert.ok(resumed(state), JSON.stringify({ pausedAt, ...state }))
             })
 
             test('next: song 2 plays from the start', async () => {
                 await click('js-next-button')
-                const state = await waitUntil((s) => s.track.includes('Departure') && s.playTime >= 1)
-                assert.ok(state.track.includes('Departure') && state.playTime >= 1 && state.playTime <= 6, JSON.stringify(state))
+                // the song info changes in onStarted, the play time in the first onPlaying after it:
+                // until then the UI shows the new song with the old play time
+                const song2Started = (s) => s.track.includes('Departure') && s.playTime >= 1 && s.playTime <= 6
+                const state = await waitUntil(song2Started)
+                assert.ok(song2Started(state), JSON.stringify(state))
             })
 
             test('previous: song 1 plays from the start', async () => {
                 await click('js-previous-button')
-                const state = await waitUntil((s) => s.track.includes('My World') && s.playTime >= 1)
-                assert.ok(state.track.includes('My World') && state.playTime >= 1 && state.playTime <= 6, JSON.stringify(state))
+                const song1Started = (s) => s.track.includes('My World') && s.playTime >= 1 && s.playTime <= 6
+                const state = await waitUntil(song1Started)
+                assert.ok(song1Started(state), JSON.stringify(state))
             })
 
             test('play song 3 by id with a 10 second offset', async () => {
                 await click('js-byId-3')
-                const state = await waitUntil((s) => s.track.includes('Crown') && s.playTime >= 11)
-                assert.ok(state.track.includes('Crown') && state.playTime >= 11 && state.playTime <= 16, JSON.stringify(state))
+                const song3StartedAtOffset = (s) => s.track.includes('Crown') && s.playTime >= 11 && s.playTime <= 16
+                const state = await waitUntil(song3StartedAtOffset)
+                assert.ok(song3StartedAtOffset(state), JSON.stringify(state))
             })
 
             test('seek after a play time offset goes to the new position', async () => {
@@ -191,8 +199,9 @@ describe('simple player example', () => {
             test('play again after the last song ended (restarts the song)', async () => {
                 await page.waitForTimeout(500)
                 await click('js-play-pause-button')
-                const state = await waitUntil((s) => s.context === 'on' && s.playTime >= 1 && s.playTime < 10)
-                assert.ok(state.context === 'on' && state.playTime >= 1 && state.playTime < 10 && state.track.includes('Crown'), JSON.stringify(state))
+                const restarted = (s) => s.context === 'on' && s.playTime >= 1 && s.playTime < 10 && s.track.includes('Crown')
+                const state = await waitUntil(restarted)
+                assert.ok(restarted(state), JSON.stringify(state))
             })
 
             test('stop', async () => {
