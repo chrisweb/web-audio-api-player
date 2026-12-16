@@ -518,7 +518,17 @@ export class PlayerAudio {
         }
 
         if (sound.sourceNode !== null) {
-            sound.sourceNode.disconnect();
+            if (sound.sourceNode instanceof MediaElementAudioSourceNode && sound.gainNode !== null) {
+                // in audio mode all sounds share one media element source node,
+                // only remove its connection to this sound's gain node
+                try {
+                    sound.sourceNode.disconnect(sound.gainNode);
+                } catch {
+                    // it was not connected to this sound's gain node anymore
+                }
+            } else {
+                sound.sourceNode.disconnect();
+            }
             // we set the source node to null, so that it can get garbage collected
             // as specified in the specs: you can't reuse an audio buffer source node,
             // after it got stopped

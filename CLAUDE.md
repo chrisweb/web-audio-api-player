@@ -64,7 +64,7 @@ Audio graph: `source node → sound.gainNode (always 1) → player gain node (vo
 
 ### Playback flow
 
-`play()` resolves the sound from the queue (updating the index), stops the previous sound if it is a different one, calls `connectSound()`, then either `loadSound(sound, AFTER_LOADING_PLAY)` or `_play()` if the sound is already loaded. Loading finishes by running the "after loading action" (play or seek). In audio mode that happens in the `canplaythrough` listener, so `play()` can resolve before playback has started.
+`play()` resolves the sound from the queue (updating the index), stops the previous sound if it is a different one, calls `connectSound()`, then either `loadSound(sound, AFTER_LOADING_PLAY)` or `_play()` if the sound is already loaded. Loading finishes by running the "after loading action" (play or seek). In audio mode that happens in the `canplaythrough` listener, so `play()` can resolve before playback has started. A sound that stopped being the current sound while it was loading doesn't start (two sounds would play at once): it gets disconnected instead. In audio mode `disconnectSound()` only removes the shared `MediaElementAudioSourceNode`'s connection to that sound's gain node, never all its connections. `disconnect()` also removes the visibility listener.
 
 `sound.state` has to be set *before* calling `_stop()`, which only resets and disconnects the sound when the state is `STOPPED`.
 

@@ -476,7 +476,19 @@ class PlayerAudio {
             return;
         }
         if (sound.sourceNode !== null) {
-            sound.sourceNode.disconnect();
+            if (sound.sourceNode instanceof MediaElementAudioSourceNode && sound.gainNode !== null) {
+                // in audio mode all sounds share one media element source node,
+                // only remove its connection to this sound's gain node
+                try {
+                    sound.sourceNode.disconnect(sound.gainNode);
+                }
+                catch {
+                    // it was not connected to this sound's gain node anymore
+                }
+            }
+            else {
+                sound.sourceNode.disconnect();
+            }
             // we set the source node to null, so that it can get garbage collected
             // as specified in the specs: you can't reuse an audio buffer source node,
             // after it got stopped
@@ -905,14 +917,22 @@ class PlayerCore {
                     }
                 }
             };
+            const audioElement = sound.audioElement;
             const canPlayThroughHandler = async () => {
+                // we don't need the listener anymore
+                audioElement.removeEventListener('canplaythrough', canPlayThroughHandler);
                 // if for some external reason the audio element
                 // has disappeared, then we exit early 
                 if (!sound.audioElement) {
                     return;
                 }
-                // we don't need the listener anymore
-                sound.audioElement.removeEventListener('canplaythrough', canPlayThroughHandler);
+                // the audio element is shared by all sounds: if another sound became
+                // the current one while this one was loading, the element now loads
+                // that other sound, so this one is neither ready nor allowed to start
+                if (afterLoadingAction === PlayerCore.AFTER_LOADING_PLAY && !this._isCurrentSound(sound)) {
+                    await this._playerAudio.disconnectSound(sound);
+                    return;
+                }
                 sound.isReadyToPLay = true;
                 // duration should now be available
                 // if it got set manually don't overwrite it
@@ -928,7 +948,7 @@ class PlayerCore {
                         break;
                 }
             };
-            sound.audioElement.addEventListener('canplaythrough', canPlayThroughHandler);
+            audioElement.addEventListener('canplaythrough', canPlayThroughHandler);
             // in chrome you will get this error message in the console:
             // "MediaElementAudioSource outputs zeroes due to CORS access restrictions"
             // to fix this put crossOrigin to anonymous or change the cors
@@ -993,9 +1013,17 @@ class PlayerCore {
                 this._setPosition(sound);
                 break;
             case PlayerCore.AFTER_LOADING_PLAY:
+                // another sound became the current one while this one was loading
+                if (!this._isCurrentSound(sound)) {
+                    await this._playerAudio.disconnectSound(sound);
+                    break;
+                }
                 this._play(sound);
                 break;
         }
+    }
+    _isCurrentSound(sound) {
+        return this._getSoundFromQueue({ whichSound: PlayerCore.CURRENT_SOUND }) === sound;
     }
     async play({ whichSound, playTimeOffset } = {}) {
         const currentSound = this._getSoundFromQueue({ whichSound: PlayerCore.CURRENT_SOUND });
@@ -1581,6 +1609,9 @@ class PlayerCore {
             cancelAnimationFrame(this._playingProgressRequestId);
             this._playingProgressRequestId = null;
         }
+        // a disconnected player must not react when the page gets hidden or visible again
+        document.removeEventListener('visibilitychange', this._visibilityChangeListener, false);
+        this._postVisibilityHiddenPlaying = null;
         await this._playerAudio.shutDown(this._queue);
     }
     async getAudioContext() {

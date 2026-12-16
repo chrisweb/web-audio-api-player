@@ -475,7 +475,12 @@ export class PlayerCore {
 
             }
 
+            const audioElement = sound.audioElement;
+
             const canPlayThroughHandler = async () => {
+
+                // we don't need the listener anymore
+                audioElement.removeEventListener('canplaythrough', canPlayThroughHandler);
 
                 // if for some external reason the audio element
                 // has disappeared, then we exit early 
@@ -483,8 +488,14 @@ export class PlayerCore {
                     return
                 }
 
-                // we don't need the listener anymore
-                sound.audioElement.removeEventListener('canplaythrough', canPlayThroughHandler);
+                // the audio element is shared by all sounds: if another sound became
+                // the current one while this one was loading, the element now loads
+                // that other sound, so this one is neither ready nor allowed to start
+                if (afterLoadingAction === PlayerCore.AFTER_LOADING_PLAY && !this._isCurrentSound(sound)) {
+                    await this._playerAudio.disconnectSound(sound);
+                    return;
+                }
+
                 sound.isReadyToPLay = true;
                 // duration should now be available
                 // if it got set manually don't overwrite it
@@ -503,7 +514,7 @@ export class PlayerCore {
                 
             }
 
-            sound.audioElement.addEventListener('canplaythrough', canPlayThroughHandler);
+            audioElement.addEventListener('canplaythrough', canPlayThroughHandler);
 
             // in chrome you will get this error message in the console:
             // "MediaElementAudioSource outputs zeroes due to CORS access restrictions"
@@ -592,9 +603,20 @@ export class PlayerCore {
                 this._setPosition(sound)
                 break;
             case PlayerCore.AFTER_LOADING_PLAY:
+                // another sound became the current one while this one was loading
+                if (!this._isCurrentSound(sound)) {
+                    await this._playerAudio.disconnectSound(sound);
+                    break;
+                }
                 this._play(sound);
                 break;
         }
+
+    }
+
+    protected _isCurrentSound(sound: ISound): boolean {
+
+        return this._getSoundFromQueue({ whichSound: PlayerCore.CURRENT_SOUND }) === sound;
 
     }
 
@@ -1372,6 +1394,10 @@ export class PlayerCore {
             cancelAnimationFrame(this._playingProgressRequestId);
             this._playingProgressRequestId = null;
         }
+
+        // a disconnected player must not react when the page gets hidden or visible again
+        document.removeEventListener('visibilitychange', this._visibilityChangeListener, false);
+        this._postVisibilityHiddenPlaying = null;
 
         await this._playerAudio.shutDown(this._queue);
 

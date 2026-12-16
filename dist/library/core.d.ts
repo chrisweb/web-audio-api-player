@@ -96,6 +96,7 @@ export declare class PlayerCore {
     protected _loadSoundUsingAudioElement(sound: ISound, afterLoadingAction?: typeAfterLoadingAction): Promise<void>;
     protected _loadSoundUsingRequest(sound: ISound, afterLoadingAction?: typeAfterLoadingAction): Promise<void>;
     protected _decodeSound(sound: ISound, afterLoadingAction?: typeAfterLoadingAction): Promise<void>;
+    protected _isCurrentSound(sound: ISound): boolean;
     play({ whichSound, playTimeOffset }?: IPlayOptions): Promise<ISound>;
     protected _play(sound: ISound): Promise<void>;
     protected _playAudioBuffer(sound: ISound): Promise<void>;

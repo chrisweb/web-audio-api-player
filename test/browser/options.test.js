@@ -77,6 +77,26 @@ for (const browserName of browserNames()) {
             })
 
             for (const mode of MODES) {
+                test(`disconnect() removes the visibility listener [${mode}]`, async () => {
+                    const { result: r, errors, countListeners } = await runInPlayerPage(browser, build, async (mode) => {
+                        const { PlayerCore } = await import('/player.js')
+                        const p = new PlayerCore({ loadPlayerMode: mode, persistVolume: false, visibilityWatch: true })
+                        const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(3), codec: 'wav' } } })
+                        await p.play(); await waitPlaying(s); await sleep(300)
+                        await p.disconnect()
+                        const startsBefore = window.__starts.length
+                        hide(true); await sleep(200)
+                        hide(false); await sleep(500)
+                        return { startsAfterDisconnect: window.__starts.length - startsBefore }
+                    }, mode)
+                    // a disconnected player must not start playing again when the page becomes visible
+                    assert.equal(r.startsAfterDisconnect, 0)
+                    if (canCountListeners) {
+                        assert.deepEqual(await countListeners(['visibilitychange']), { visibilitychange: 0 })
+                    }
+                    assert.deepEqual(errors, [])
+                })
+
                 test(`unlock listeners are removed after the first interaction [${mode}]`, { skip: !canCountListeners && 'counting listeners needs Chromium' }, async () => {
                     const { page, errors, countListeners } = await runInPlayerPage(browser, build, async (mode) => {
                         const { PlayerCore } = await import('/player.js')

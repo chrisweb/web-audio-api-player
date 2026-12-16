@@ -157,15 +157,20 @@ for (const browserName of browserNames()) {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
                         const { PlayerCore } = await import('/player.js')
                         const p = new PlayerCore({ loadPlayerMode: mode, persistVolume: false })
-                        p.addSoundToQueue({ soundAttributes: { id: 's1', source: { url: wavUrl(4), codec: 'wav' } } })
+                        const s1 = p.addSoundToQueue({ soundAttributes: { id: 's1', source: { url: wavUrl(4), codec: 'wav' } } })
                         const s2 = p.addSoundToQueue({ soundAttributes: { id: 's2', source: { url: wavUrl(4), codec: 'wav' } } })
                         p.play()
                         await sleep(0)
                         await p.next(); await waitPlaying(s2); await sleep(400)
-                        return { ...snap(s2), current: p.getCurrentSound().id }
+                        return { s1: snap(s1), ...snap(s2), current: p.getCurrentSound().id, starts: window.__starts.length }
                     }, mode)
                     assert.equal(r.current, 's2')
                     assert.equal(r.state, PLAYING)
+                    // the sound that was still loading must not start too (two songs at once)
+                    assert.equal(r.s1.state, STOPPED)
+                    if (mode === 'player_mode_ajax') {
+                        assert.equal(r.starts, 1, 'only one AudioBufferSourceNode may have started')
+                    }
                     assert.deepEqual(errors, [])
                 })
 
