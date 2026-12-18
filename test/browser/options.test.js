@@ -76,6 +76,24 @@ for (const browserName of browserNames()) {
                 assert.deepEqual(errors, [])
             })
 
+            test(`a constructor that throws leaves no visibility listener [${AUDIO}]`, { skip: !canCountListeners && 'counting listeners needs Chromium' }, async () => {
+                const { result: r, errors, countListeners } = await runInPlayerPage(browser, build, async (mode) => {
+                    const { PlayerCore } = await import('/player.js')
+                    // a browser without the Web Audio API
+                    window.AudioContext = undefined
+                    window.webkitAudioContext = undefined
+                    try {
+                        new PlayerCore({ loadPlayerMode: mode, persistVolume: false, visibilityWatch: true })
+                        return { error: null }
+                    } catch (error) {
+                        return { error: error.message }
+                    }
+                }, AUDIO)
+                assert.equal(r.error, 'audio context is not supported by this device')
+                assert.deepEqual(await countListeners(['visibilitychange']), { visibilitychange: 0 })
+                assert.deepEqual(errors, [])
+            })
+
             for (const mode of MODES) {
                 test(`disconnect() removes the visibility listener [${mode}]`, async () => {
                     const { result: r, errors, countListeners } = await runInPlayerPage(browser, build, async (mode) => {

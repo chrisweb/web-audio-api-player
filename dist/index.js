@@ -700,9 +700,6 @@ class PlayerCore {
     _initialize() {
         const audioOptions = this._audioOptions();
         this._playerAudio = new PlayerAudio(audioOptions);
-        if (this._options.visibilityWatch) {
-            this.setVisibilityWatch(true);
-        }
         switch (this._options.loadPlayerMode) {
             case PlayerCore.PLAYER_MODE_AUDIO:
                 if (!this._playerAudio.detectAudioContextSupport()) {
@@ -717,6 +714,11 @@ class PlayerCore {
                     throw new Error('audio context is not supported by this device');
                 }
                 break;
+        }
+        // only once the support checks passed, a constructor that throws
+        // must not leave a listener on the document
+        if (this._options.visibilityWatch) {
+            this.setVisibilityWatch(true);
         }
     }
     _audioOptions() {
@@ -1465,10 +1467,14 @@ class PlayerCore {
         if (currentSound.state === PlayerSound.SOUND_STATE_PAUSED) {
             return currentSound;
         }
-        const currentTime = currentSound.getCurrentTime();
-        currentSound.playTime = currentTime;
-        if (this._options.loadPlayerMode === PlayerCore.PLAYER_MODE_AJAX) {
-            currentSound.elapsedPlayTime = currentTime;
+        // while a seek restarts the playback in ajax mode, the stopped source
+        // node is gone and playTime already holds the position to resume at
+        if (currentSound.sourceNode !== null) {
+            const currentTime = currentSound.getCurrentTime();
+            currentSound.playTime = currentTime;
+            if (this._options.loadPlayerMode === PlayerCore.PLAYER_MODE_AJAX) {
+                currentSound.elapsedPlayTime = currentTime;
+            }
         }
         if (currentSound.onPaused !== null) {
             currentSound.onPaused(currentSound.playTime);
