@@ -76,7 +76,7 @@ class PlayerUI {
 
         const albumCoverElement = document.getElementById('js-album_cover') as HTMLImageElement
 
-        albumCoverElement.src = 'http://127.0.0.1:35000/static/music/' + playlistTrackInfo.album_cover
+        albumCoverElement.src = '/static/music/' + playlistTrackInfo.album_cover
 
         const songDetailsElement = document.getElementById('js-song-details') as HTMLDivElement
         const songWebElement = document.getElementById('js-song-web') as HTMLAnchorElement

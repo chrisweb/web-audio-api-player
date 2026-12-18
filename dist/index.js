@@ -171,6 +171,10 @@ class PlayerAudio {
         this._mediaElementAudioSourceNode = null;
         this._isAudioUnlocked = false;
         this._isAudioUnlocking = false;
+        // the same function reference is needed to add and to remove the listeners
+        this._unlockAudioListener = () => {
+            return this.unlockAudio();
+        };
         this._options = options;
         this._initialize();
     }
@@ -212,20 +216,20 @@ class PlayerAudio {
     }
     _addFirstUserInteractionEventListeners() {
         if (this._options.unlockAudioOnFirstUserInteraction) {
-            document.addEventListener('keydown', this.unlockAudio.bind(this));
-            document.addEventListener('mousedown', this.unlockAudio.bind(this));
-            document.addEventListener('pointerdown', this.unlockAudio.bind(this));
-            document.addEventListener('pointerup', this.unlockAudio.bind(this));
-            document.addEventListener('touchend', this.unlockAudio.bind(this));
+            document.addEventListener('keydown', this._unlockAudioListener);
+            document.addEventListener('mousedown', this._unlockAudioListener);
+            document.addEventListener('pointerdown', this._unlockAudioListener);
+            document.addEventListener('pointerup', this._unlockAudioListener);
+            document.addEventListener('touchend', this._unlockAudioListener);
         }
     }
     _removeFirstUserInteractionEventListeners() {
         if (this._options.unlockAudioOnFirstUserInteraction) {
-            document.removeEventListener('keydown', this.unlockAudio.bind(this));
-            document.removeEventListener('mousedown', this.unlockAudio.bind(this));
-            document.removeEventListener('pointerdown', this.unlockAudio.bind(this));
-            document.removeEventListener('pointerup', this.unlockAudio.bind(this));
-            document.removeEventListener('touchend', this.unlockAudio.bind(this));
+            document.removeEventListener('keydown', this._unlockAudioListener);
+            document.removeEventListener('mousedown', this._unlockAudioListener);
+            document.removeEventListener('pointerdown', this._unlockAudioListener);
+            document.removeEventListener('pointerup', this._unlockAudioListener);
+            document.removeEventListener('touchend', this._unlockAudioListener);
         }
     }
     unlockAudio() {
@@ -472,7 +476,19 @@ class PlayerAudio {
             return;
         }
         if (sound.sourceNode !== null) {
-            sound.sourceNode.disconnect();
+            if (sound.sourceNode instanceof MediaElementAudioSourceNode && sound.gainNode !== null) {
+                // in audio mode all sounds share one media element source node,
+                // only remove its connection to this sound's gain node
+                try {
+                    sound.sourceNode.disconnect(sound.gainNode);
+                }
+                catch {
+                    // it was not connected to this sound's gain node anymore
+                }
+            }
+            else {
+                sound.sourceNode.disconnect();
+            }
             // we set the source node to null, so that it can get garbage collected
             // as specified in the specs: you can't reuse an audio buffer source node,
             // after it got stopped
@@ -621,6 +637,10 @@ class PlayerCore {
         this._postMuteVolume = null;
         // is playing before visibility is hidden event
         this._postVisibilityHiddenPlaying = null;
+        // the same function reference is needed to add and to remove the listener
+        this._visibilityChangeListener = () => {
+            this._handleVisibilityChange();
+        };
         this._progressTrigger = (sound, timestamp) => {
             const currentSound = this._getSoundFromQueue({ whichSound: PlayerCore.CURRENT_SOUND });
             // I had a lot of trouble cancelling the animation frame
@@ -694,6 +714,11 @@ class PlayerCore {
                     throw new Error('audio context is not supported by this device');
                 }
                 break;
+        }
+        // only once the support checks passed, a constructor that throws
+        // must not leave a listener on the document
+        if (this._options.visibilityWatch) {
+            this.setVisibilityWatch(true);
         }
     }
     _audioOptions() {
@@ -799,7 +824,7 @@ class PlayerCore {
         this.setPositionInSeconds(soundPositionInSeconds, sound);
     }
     async setPositionInSeconds(soundPositionInSeconds, sound) {
-        let currentSound = null;
+        let currentSound;
         if (typeof sound !== 'undefined') {
             currentSound = sound;
         }
@@ -815,6 +840,8 @@ class PlayerCore {
             }
             const previousState = currentSound.state;
             currentSound.state = PlayerSound.SOUND_STATE_SEEKING;
+            // the new position replaces the offset the sound got started with
+            currentSound.playTimeOffset = 0;
             if (currentSound.onSeeking !== null) {
                 const playTime = soundPositionInSeconds;
                 const duration = currentSound.getDuration();
@@ -892,14 +919,22 @@ class PlayerCore {
                     }
                 }
             };
+            const audioElement = sound.audioElement;
             const canPlayThroughHandler = async () => {
+                // we don't need the listener anymore
+                audioElement.removeEventListener('canplaythrough', canPlayThroughHandler);
                 // if for some external reason the audio element
                 // has disappeared, then we exit early 
                 if (!sound.audioElement) {
                     return;
                 }
-                // we don't need the listener anymore
-                sound.audioElement.removeEventListener('canplaythrough', canPlayThroughHandler);
+                // the audio element is shared by all sounds: if another sound became
+                // the current one while this one was loading, the element now loads
+                // that other sound, so this one is neither ready nor allowed to start
+                if (afterLoadingAction === PlayerCore.AFTER_LOADING_PLAY && !this._isCurrentSound(sound)) {
+                    await this._playerAudio.disconnectSound(sound);
+                    return;
+                }
                 sound.isReadyToPLay = true;
                 // duration should now be available
                 // if it got set manually don't overwrite it
@@ -915,7 +950,7 @@ class PlayerCore {
                         break;
                 }
             };
-            sound.audioElement.addEventListener('canplaythrough', canPlayThroughHandler);
+            audioElement.addEventListener('canplaythrough', canPlayThroughHandler);
             // in chrome you will get this error message in the console:
             // "MediaElementAudioSource outputs zeroes due to CORS access restrictions"
             // to fix this put crossOrigin to anonymous or change the cors
@@ -940,9 +975,9 @@ class PlayerCore {
         /*if (sound.audioBuffer !== null) {
             return;
         }*/
-        // user provided array buffer
+        // user provided array buffer, or one that got loaded on a previous play
         if (sound.arrayBuffer !== null) {
-            return await this._decodeSound(sound);
+            return await this._decodeSound(sound, afterLoadingAction);
         }
         // extract the url and codec from sources
         const { url, codec = null } = this._findBestSource(sound.source);
@@ -980,9 +1015,17 @@ class PlayerCore {
                 this._setPosition(sound);
                 break;
             case PlayerCore.AFTER_LOADING_PLAY:
+                // another sound became the current one while this one was loading
+                if (!this._isCurrentSound(sound)) {
+                    await this._playerAudio.disconnectSound(sound);
+                    break;
+                }
                 this._play(sound);
                 break;
         }
+    }
+    _isCurrentSound(sound) {
+        return this._getSoundFromQueue({ whichSound: PlayerCore.CURRENT_SOUND }) === sound;
     }
     async play({ whichSound, playTimeOffset } = {}) {
         const currentSound = this._getSoundFromQueue({ whichSound: PlayerCore.CURRENT_SOUND });
@@ -1029,8 +1072,8 @@ class PlayerCore {
         }
         if (sound.sourceNode === null) {
             // connect the source to the gain (graph) node
-            await this._playerAudio.connectSound(sound, () => {
-                this._onEnded();
+            await this._playerAudio.connectSound(sound, (event) => {
+                this._onEnded(event);
             });
         }
         if (!sound.isReadyToPLay) {
@@ -1055,7 +1098,14 @@ class PlayerCore {
             await this._playAudioBuffer(sound);
         }
         else if (this._options.loadPlayerMode === PlayerCore.PLAYER_MODE_AUDIO) {
-            await this._playMediaElementAudio(sound);
+            const stateBeforePlay = sound.state;
+            const hasStarted = await this._playMediaElementAudio(sound);
+            // a pause(), stop() or another play() can happen while play() is
+            // pending: Chrome then rejects play() (hasStarted is false), Firefox
+            // may still resolve it, either way that call has set the state
+            if (!hasStarted || sound.state !== stateBeforePlay) {
+                return;
+            }
         }
         // the AudioBufferSourceNode does not have events (other than onended)
         // the playbackState got removed:
@@ -1074,11 +1124,15 @@ class PlayerCore {
             sound.sourceNode.buffer = sound.audioBuffer;
             // start playback
             // start(when, offset, duration)
+            // elapsedPlayTime must always be the offset the source node got
+            // started at, getCurrentTime() adds the context time elapsed since
             try {
                 if (sound.state === PlayerSound.SOUND_STATE_SEEKING) {
+                    sound.elapsedPlayTime = sound.playTime;
                     sound.sourceNode.start(0, sound.playTime);
                 }
                 else if (sound.state === PlayerSound.SOUND_STATE_PAUSED && sound.playTimeOffset === 0) {
+                    sound.elapsedPlayTime = sound.playTime;
                     sound.sourceNode.start(0, sound.playTime);
                 }
                 else {
@@ -1098,10 +1152,11 @@ class PlayerCore {
                 }
             }
             catch (error) {
-                throw new Error(error);
+                throw new Error(String(error), { cause: error });
             }
         }
     }
+    // resolves with false if the playback got interrupted before it started
     async _playMediaElementAudio(sound) {
         // MediaElementAudioSourceNode type guard
         if (sound.sourceNode instanceof MediaElementAudioSourceNode) {
@@ -1125,16 +1180,32 @@ class PlayerCore {
                     sound.audioElement.currentTime = 0;
                 }
             }
-            return await sound.audioElement.play();
+            try {
+                await sound.audioElement.play();
+            }
+            catch (error) {
+                // play() got interrupted by a pause() or by loading another
+                // sound (the audio element is shared), the call that
+                // interrupted it has already set the state of the sound
+                if (error instanceof DOMException && error.name === 'AbortError') {
+                    return false;
+                }
+                throw error;
+            }
         }
+        return true;
     }
     _triggerSoundCallbacks(sound) {
-        if (sound.onResumed !== null && !sound.firstTimePlayed) {
-            sound.onResumed(sound.playTime);
-        }
-        if (sound.onStarted !== null && sound.firstTimePlayed) {
+        if (sound.firstTimePlayed) {
+            // reset even if there is no onStarted callback, else
+            // onResumed would never get called
             sound.firstTimePlayed = false;
-            sound.onStarted(sound.playTimeOffset);
+            if (sound.onStarted !== null) {
+                sound.onStarted(sound.playTimeOffset);
+            }
+        }
+        else if (sound.onResumed !== null) {
+            sound.onResumed(sound.playTime);
         }
         if (sound.onPlaying !== null) {
             // reset progress timestamp
@@ -1149,50 +1220,53 @@ class PlayerCore {
         }
         return;
     }
-    async _onEnded() {
-        if (this._options.playNextOnEnded) {
-            const currentSound = this._getSoundFromQueue({ whichSound: PlayerCore.CURRENT_SOUND });
-            if (currentSound !== null) {
-                // when we set the sound to paused...
-                // audio buffer will trigger onEnded because we actually stop the song
-                // audio element will not trigger onEnded as we pause the song
-                // this is why, for audio buffer (ajax) sounds we check if they have
-                // the playing state before triggering the next sound
-                // if stopped, seeking or pause we do nothing
-                if (this._options.loadPlayerMode === PlayerCore.PLAYER_MODE_AUDIO ||
-                    (this._options.loadPlayerMode === PlayerCore.PLAYER_MODE_AJAX && currentSound.state === PlayerSound.SOUND_STATE_PLAYING)) {
-                    const nextSound = this._getSoundFromQueue({ whichSound: PlayerCore.PLAY_SOUND_NEXT });
-                    let willPlayNext = false;
-                    // check if there is another sound in the queue
-                    if (nextSound !== null) {
-                        willPlayNext = true;
-                    }
-                    if (!willPlayNext) {
-                        await this._playerAudio.freezeAudioContext();
-                    }
-                    if (currentSound.onEnded !== null) {
-                        currentSound.onEnded(willPlayNext);
-                    }
-                    try {
-                        if (willPlayNext) {
-                            await this.next();
-                        }
-                    }
-                    catch (error) {
-                        console.error(error);
-                    }
+    async _onEnded(event) {
+        const currentSound = this._getSoundFromQueue({ whichSound: PlayerCore.CURRENT_SOUND });
+        if (currentSound === null) {
+            return;
+        }
+        // the audio element (audio mode) only triggers onended when the end
+        // of the sound is reached, as we pause it to pause or stop
+        // an audio buffer source node (ajax mode) also triggers onended when
+        // we stop it to pause, stop or seek, and the event can arrive after a
+        // new source node got started, only the source node that is currently
+        // playing can tell us that the end of the sound has been reached
+        if (this._options.loadPlayerMode === PlayerCore.PLAYER_MODE_AJAX && event.target !== currentSound.sourceNode) {
+            if (currentSound.state === PlayerSound.SOUND_STATE_SEEKING && currentSound.sourceNode === null) {
+                try {
+                    // audio buffer source nodes can't be restarted, this is
+                    // why in ajax mode we need to do a fresh start when seeking
+                    await this.play();
                 }
-                if (this._options.loadPlayerMode === PlayerCore.PLAYER_MODE_AJAX && currentSound.state === PlayerSound.SOUND_STATE_SEEKING) {
-                    try {
-                        // audio buffer source nodes get destroyed on stop
-                        // this is why in ajax mode we need to do a fresh start when seeking
-                        await this.play(currentSound);
-                    }
-                    catch (error) {
-                        console.error(error);
-                    }
+                catch (error) {
+                    console.error(error);
                 }
             }
+            return;
+        }
+        let nextSound = null;
+        if (this._options.playNextOnEnded) {
+            nextSound = this._getSoundFromQueue({ whichSound: PlayerCore.PLAY_SOUND_NEXT });
+        }
+        const willPlayNext = nextSound !== null;
+        // reset the sound that ended, to stop its playing progress updates
+        // and so that it can get played again (in ajax mode its audio buffer
+        // source node can't be reused)
+        currentSound.state = PlayerSound.SOUND_STATE_STOPPED;
+        await this._stop(currentSound);
+        if (!willPlayNext) {
+            await this._playerAudio.freezeAudioContext();
+        }
+        if (currentSound.onEnded !== null) {
+            currentSound.onEnded(willPlayNext);
+        }
+        try {
+            if (willPlayNext) {
+                await this.next();
+            }
+        }
+        catch (error) {
+            console.error(error);
         }
     }
     _getSoundFromQueue({ whichSound, updateIndex = false } = {}) {
@@ -1393,10 +1467,14 @@ class PlayerCore {
         if (currentSound.state === PlayerSound.SOUND_STATE_PAUSED) {
             return currentSound;
         }
-        const currentTime = currentSound.getCurrentTime();
-        currentSound.playTime = currentTime;
-        if (this._options.loadPlayerMode === PlayerCore.PLAYER_MODE_AJAX) {
-            currentSound.elapsedPlayTime = currentTime;
+        // while a seek restarts the playback in ajax mode, the stopped source
+        // node is gone and playTime already holds the position to resume at
+        if (currentSound.sourceNode !== null) {
+            const currentTime = currentSound.getCurrentTime();
+            currentSound.playTime = currentTime;
+            if (this._options.loadPlayerMode === PlayerCore.PLAYER_MODE_AJAX) {
+                currentSound.elapsedPlayTime = currentTime;
+            }
         }
         if (currentSound.onPaused !== null) {
             currentSound.onPaused(currentSound.playTime);
@@ -1469,10 +1547,10 @@ class PlayerCore {
     setVisibilityWatch(visibilityWatch) {
         this._options.visibilityWatch = visibilityWatch;
         if (visibilityWatch) {
-            document.addEventListener('visibilitychange', this._handleVisibilityChange.bind(this), false);
+            document.addEventListener('visibilitychange', this._visibilityChangeListener, false);
         }
         else {
-            document.removeEventListener('visibilitychange', this._handleVisibilityChange.bind(this), false);
+            document.removeEventListener('visibilitychange', this._visibilityChangeListener, false);
         }
     }
     getVisibilityWatch() {
@@ -1537,6 +1615,9 @@ class PlayerCore {
             cancelAnimationFrame(this._playingProgressRequestId);
             this._playingProgressRequestId = null;
         }
+        // a disconnected player must not react when the page gets hidden or visible again
+        document.removeEventListener('visibilitychange', this._visibilityChangeListener, false);
+        this._postVisibilityHiddenPlaying = null;
         await this._playerAudio.shutDown(this._queue);
     }
     async getAudioContext() {

@@ -37,10 +37,13 @@ export default {
         }),
         typescript({
             compilerOptions: {
+                rootDir: './src',
                 declaration: true,
                 declarationDir: './dist',
                 sourceMap: true
             },
+            // resolve include / exclude against the project root, not rootDir
+            filterRoot: '.',
             include: ['src/**/*.ts'],
             exclude: ['node_modules', 'dist', 'examples']
         })
