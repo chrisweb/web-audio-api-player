@@ -58,13 +58,50 @@ export function browserNames() {
 }
 
 export async function launch(browserName) {
+    let browser
     try {
-        return await BROWSER_TYPES[browserName].launch({ headless: true, timeout: LAUNCH_TIMEOUT, ...LAUNCH_OPTIONS[browserName] })
+        browser = await BROWSER_TYPES[browserName].launch({ headless: true, timeout: LAUNCH_TIMEOUT, ...LAUNCH_OPTIONS[browserName] })
     } catch (error) {
         if (/Executable doesn't exist/i.test(error.message)) {
             throw new Error(`${browserName} is not installed, run: npx playwright install ${browserName}`, { cause: error })
         }
         throw error
+    }
+    try {
+        await checkAudioOutput(browser, browserName)
+    } catch (error) {
+        await browser.close()
+        throw error
+    }
+    return browser
+}
+
+// the tests measure playback positions, they need an audio clock that runs at real
+// time: check it once per browser, so that a machine without a working audio output
+// fails all tests of that browser at once with a clear message
+async function checkAudioOutput(browser, browserName) {
+    const context = await browser.newContext()
+    try {
+        const page = await context.newPage()
+        await page.goto('about:blank')
+        const advanced = await evaluateInPage(page, async () => {
+            const audioContext = new AudioContext()
+            await audioContext.resume()
+            const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+            // the audio output can need a moment to start (the virtual output device of CI runners)
+            const waitStart = performance.now()
+            while (audioContext.currentTime === 0 && performance.now() - waitStart < 3000) {
+                await sleep(10)
+            }
+            const start = audioContext.currentTime
+            await sleep(500)
+            return audioContext.currentTime - start
+        })
+        if (advanced <= 0.3) {
+            throw new Error(`${browserName} has no working audio output on this machine: its audio clock advanced ${advanced}s in 0.5s (CI: see the PulseAudio step)`)
+        }
+    } finally {
+        await context.close()
     }
 }
 

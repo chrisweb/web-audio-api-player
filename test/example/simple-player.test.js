@@ -15,8 +15,11 @@ describe('simple player example', () => {
     })
 
     after(async () => {
-        await browser?.close()
-        await server?.stop()
+        try {
+            await browser?.close()
+        } finally {
+            await server?.stop()
+        }
     })
 
     for (const mode of ['audio', 'ajax']) {

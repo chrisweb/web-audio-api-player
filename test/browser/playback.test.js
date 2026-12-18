@@ -1,6 +1,6 @@
 import { describe, test, before, after, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { MODES, BUILDS, browserNames, launch, openPlayerPage, evaluateInPage, runInPlayerPage, closePages, near } from './helpers/browser.js'
+import { MODES, BUILDS, browserNames, launch, runInPlayerPage, closePages, near } from './helpers/browser.js'
 
 const PLAYING = 'sound_state_playing'
 const PAUSED = 'sound_state_paused'
@@ -13,24 +13,6 @@ for (const browserName of browserNames()) {
             before(async () => { browser = await launch(browserName) })
             afterEach(closePages)
             after(async () => { await browser.close() })
-
-            test('the browser plays audio', async () => {
-                const { page, errors } = await openPlayerPage(browser, build)
-                const advanced = await evaluateInPage(page, async () => {
-                    const context = new AudioContext()
-                    await context.resume()
-                    // the audio output can need a moment to start (the virtual output device of CI runners)
-                    const waitStart = performance.now()
-                    while (context.currentTime === 0 && performance.now() - waitStart < 3000) {
-                        await sleep(10)
-                    }
-                    const start = context.currentTime
-                    await sleep(500)
-                    return context.currentTime - start
-                })
-                assert.ok(advanced > 0.3, `AudioContext time advanced only ${advanced}s: this machine has no working audio output (CI: see the PulseAudio step)`)
-                assert.deepEqual(errors, [])
-            })
 
             for (const mode of MODES) {
                 test(`plays a sound [${mode}]`, async () => {
@@ -184,7 +166,7 @@ for (const browserName of browserNames()) {
                         return { ...snap(s), ended }
                     }, mode)
                     assert.deepEqual(r.ended, [false])
-                    assert.notEqual(r.state, PLAYING)
+                    assert.equal(r.state, STOPPED)
                     assert.deepEqual(errors, [])
                 })
 
@@ -198,7 +180,7 @@ for (const browserName of browserNames()) {
                         await p.play(); await waitPlaying(s); await sleep(400)
                         return { afterEnd, ...snap(s) }
                     }, mode)
-                    assert.notEqual(r.afterEnd.state, PLAYING)
+                    assert.equal(r.afterEnd.state, STOPPED)
                     assert.equal(r.state, PLAYING)
                     assert.ok(near(r.t, 0.4) && near(r.real, 0.4), JSON.stringify(r))
                     assert.deepEqual(errors, [])
