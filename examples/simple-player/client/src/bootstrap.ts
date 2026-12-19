@@ -1,7 +1,8 @@
 'use strict'
 
 // player build
-import { PlayerCore/*, ISound*/, ISoundAttributes, ICoreOptions, ISoundsQueueOptions } from '../../../../dist/index.js'
+import { createPlayer, PLAYER_MODE_AUDIO, VISIBILITY_HIDDEN_ACTION_PAUSE, WHERE_IN_QUEUE_AT_END } from '../../../../dist/index.js'
+import type { SoundAttributes, PlayerOptions, SoundsQueueOptions } from '../../../../dist/index.js'
 
 // library
 import { PlayerUI } from './library/player/ui.js'
@@ -10,24 +11,24 @@ import { PlayerUI } from './library/player/ui.js'
 // there are two different sound modes
 // !!! for some details about the differencies of the two MODES
 // check out the documentation part of the readme
-const options: ICoreOptions = {
-    soundsBaseUrl: 'http://127.0.0.1:35000/music/',
-    loadPlayerMode: PlayerCore.PLAYER_MODE_AUDIO,
+const options: PlayerOptions = {
+    soundsBaseUrl: '/music/',
+    loadPlayerMode: PLAYER_MODE_AUDIO,
     addAudioElementsToDom: true,
 }
-/*const options: ICoreOptions = {
-    soundsBaseUrl: 'http://127.0.0.1:35000/music/',
-    loadPlayerMode: PlayerCore.PLAYER_MODE_AJAX,
+/*const options: PlayerOptions = {
+    soundsBaseUrl: '/music/',
+    loadPlayerMode: PLAYER_MODE_AJAX,
 }*/
 
 // create an instance of the player
-const player = new PlayerCore(options)
+const player = createPlayer(options)
 
 // several functions are available to change options even after the player got initialized
 // for example here we turn the visibility watch feature on (if the browser (app) is put in the background, the player will get paused or muted and when it comes back the player will start playing again or be unmuted)  
 player.setVisibilityWatch(true)
 // we can also change what action gets performed (pausing the song or just muting the player) when the visibility api detects that the player is hidden
-player.setVisibilityHiddenAction(PlayerCore.VISIBILITY_HIDDEN_ACTION_PAUSE)
+player.setVisibilityHiddenAction(VISIBILITY_HIDDEN_ACTION_PAUSE)
 
 // songs data (fetched from a database or any storage)
 const myPlaylist = [
@@ -74,7 +75,7 @@ const playerUI = new PlayerUI(player, myPlaylist)
 // check the main project README for a list of all available attributes
 myPlaylist.forEach((song) => {
 
-    const soundAttributes: ISoundAttributes = {
+    const soundAttributes: SoundAttributes = {
         source: [{ url: song.mp3, codec: 'mp3' }, { url: song.ogg, codec: 'ogg' }],
         id: song.id,
         onLoading: (loadingProgress, maximumValue, currentValue) => {
@@ -115,9 +116,9 @@ myPlaylist.forEach((song) => {
     }
 
     // add the the song (sound) to the player queue
-    const soundQueueOptions: ISoundsQueueOptions = {
+    const soundQueueOptions: SoundsQueueOptions = {
         soundAttributes: soundAttributes,
-        whereInQueue: PlayerCore.WHERE_IN_QUEUE_AT_END
+        whereInQueue: WHERE_IN_QUEUE_AT_END
     }
 
     const sound = player.addSoundToQueue(soundQueueOptions)

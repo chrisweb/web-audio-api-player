@@ -1,0 +1,194 @@
+// a player on a fake PlaybackMode: the test decides when loads and starts finish and when sounds end
+import type { AudioGraph } from '../../../src/audio-graph.ts'
+import { createPlayerWithEnvironment } from '../../../src/player.ts'
+import { browserEnvironment } from '../../../src/environment.ts'
+import type { Environment } from '../../../src/environment.ts'
+import type { PlaybackMode, ProgressCallback } from '../../../src/modes/types.ts'
+import type { SoundRecord } from '../../../src/sound.ts'
+import type { PlayerOptions, SoundId } from '../../../src/types.ts'
+import { installBrowser } from './browser.ts'
+import type { InstallBrowserOptions } from './browser.ts'
+
+interface Pending<T> {
+    resolve(value: T): void
+    reject(error: unknown): void
+}
+
+export interface FakeModeControl {
+    calls: string[]
+    // automatic: loads and starts finish right away
+    manualLoads: boolean
+    manualStarts: boolean
+    // what a load sets as duration (null: leaves it)
+    loadDuration: number | null
+    finishLoad(id: SoundId): void
+    failLoad(id: SoundId, error: unknown): void
+    progress(id: SoundId, percent: number, total: number, loaded: number): void
+    finishStart(id: SoundId, started?: boolean): void
+    failStart(id: SoundId, error: unknown): void
+    // the sound reaches its end
+    end(id: SoundId): void
+    setPosition(id: SoundId, seconds: number): void
+    nextStartError: unknown
+    nextLoadError: unknown
+    // like buffer mode: until the seek's new source node started (after an await), the mode
+    // reports the old position, and a pause or stop in between cancels the seek
+    lazySeek: boolean
+    // false: like the audio element mode, one shared element plays every sound
+    preloads: boolean
+}
+
+// graph: like the real modes, start() connects to the master gain (creates it on first use)
+export function createFakeMode(graph: () => AudioGraph | null = () => null): { mode: PlaybackMode, control: FakeModeControl } {
+    const loaded = new Set<SoundRecord>()
+    const records = new Map<SoundId, SoundRecord>()
+    const pendingLoads = new Map<SoundId, Pending<void> & { onProgress: ProgressCallback }>()
+    const pendingStarts = new Map<SoundId, Pending<boolean>>()
+    const endings = new Map<SoundId, () => void>()
+    let interruptions = 0
+    const positions = new Map<SoundId, number>()
+    const control: FakeModeControl = {
+        calls: [],
+        manualLoads: false,
+        manualStarts: false,
+        loadDuration: 10,
+        nextStartError: null,
+        nextLoadError: null,
+        lazySeek: false,
+        preloads: true,
+        finishLoad: (id) => {
+            const record = records.get(id) as SoundRecord
+            loaded.add(record)
+            if (control.loadDuration !== null && !record.durationSetManually) {
+                record.duration = control.loadDuration
+            }
+            pendingLoads.get(id)?.resolve()
+            pendingLoads.delete(id)
+        },
+        failLoad: (id, error) => {
+            pendingLoads.get(id)?.reject(error)
+            pendingLoads.delete(id)
+        },
+        progress: (id, percent, total, loadedBytes) => pendingLoads.get(id)?.onProgress(percent, total, loadedBytes),
+        finishStart: (id, started = true) => {
+            pendingStarts.get(id)?.resolve(started)
+            pendingStarts.delete(id)
+        },
+        failStart: (id, error) => {
+            pendingStarts.get(id)?.reject(error)
+            pendingStarts.delete(id)
+        },
+        end: (id) => endings.get(id)?.(),
+        setPosition: (id, seconds) => { positions.set(id, seconds) },
+    }
+    const mode: PlaybackMode = {
+        isLoaded: (sound) => loaded.has(sound),
+        load: (sound, signal, onProgress) => {
+            control.calls.push(`load ${String(sound.id)}`)
+            records.set(sound.id, sound)
+            if (control.nextLoadError !== null) {
+                const error = control.nextLoadError
+                control.nextLoadError = null
+                return Promise.reject(error)
+            }
+            return new Promise<void>((resolve, reject) => {
+                pendingLoads.set(sound.id, { resolve, reject, onProgress })
+                signal.addEventListener('abort', () => control.failLoad(sound.id, new DOMException('aborted', 'AbortError')))
+                if (!control.manualLoads) {
+                    control.finishLoad(sound.id)
+                }
+            })
+        },
+        start: (sound, position, onEnded) => {
+            control.calls.push(`start ${String(sound.id)} ${position}`)
+            void graph()?.getMasterGain()
+            endings.set(sound.id, onEnded)
+            positions.set(sound.id, position)
+            if (control.nextStartError !== null) {
+                const error = control.nextStartError
+                control.nextStartError = null
+                return Promise.reject(error)
+            }
+            return new Promise<boolean>((resolve, reject) => {
+                pendingStarts.set(sound.id, { resolve, reject })
+                if (!control.manualStarts) {
+                    control.finishStart(sound.id)
+                }
+            })
+        },
+        pause: (sound) => {
+            control.calls.push(`pause ${String(sound.id)}`)
+            interruptions += 1
+            return positions.get(sound.id) ?? sound.position
+        },
+        seek: async (sound, position) => {
+            control.calls.push(`seek ${String(sound.id)} ${position}`)
+            if (control.lazySeek) {
+                const before = interruptions
+                await new Promise((resolve) => setTimeout(resolve, 30))
+                if (interruptions !== before) {
+                    return
+                }
+            }
+            positions.set(sound.id, position)
+        },
+        get preloads() { return control.preloads },
+        release: (sound) => {
+            control.calls.push(`release ${String(sound.id)}`)
+            positions.delete(sound.id)
+        },
+        stop: (sound) => {
+            control.calls.push(`stop ${String(sound.id)}`)
+            interruptions += 1
+            positions.delete(sound.id)
+        },
+        getPosition: (sound) => positions.get(sound.id) ?? sound.position,
+        applySettings: (sound) => { control.calls.push(`settings ${String(sound.id)}`) },
+        unlock: () => { control.calls.push('unlock') },
+        dispose: () => { control.calls.push('dispose') },
+    }
+    return { mode, control }
+}
+
+export async function settle(): Promise<void> {
+    for (let i = 0; i < 5; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+}
+
+// players a test didn't restore (a failed assertion skips the end of the test),
+// cleanupPlayers() in afterEach restores them, else their browser keeps the process alive
+const activePlayers = new Set<{ restore(): Promise<void> }>()
+
+export async function cleanupPlayers(): Promise<void> {
+    for (const player of [...activePlayers]) {
+        await player.restore()
+    }
+}
+
+export function createTestPlayer(options: PlayerOptions = {}, browserOptions: InstallBrowserOptions = {}, changeEnvironment: (environment: Environment) => Environment = (environment) => environment) {
+    const browser = installBrowser(browserOptions)
+    const environment = changeEnvironment(browserEnvironment(browser.globals))
+    let graph: AudioGraph | null = null
+    const { mode, control } = createFakeMode(() => graph)
+    const player = createPlayerWithEnvironment({ persistVolume: false, ...options }, environment, (playerGraph) => {
+        graph = playerGraph
+        return mode
+    })
+    const testPlayer = {
+        player,
+        control,
+        browser,
+        environment,
+        add: (id: SoundId, extra: Record<string, unknown> = {}) => player.addSoundToQueue({ soundAttributes: { id, source: { url: `${String(id)}.mp3`, codec: 'mp3' }, ...extra } }),
+        restore: async () => {
+            if (!activePlayers.delete(testPlayer)) {
+                return
+            }
+            await player.disconnect().catch(() => {})
+            await browser.restore()
+        },
+    }
+    activePlayers.add(testPlayer)
+    return testPlayer
+}

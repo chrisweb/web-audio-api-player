@@ -462,9 +462,39 @@ in development you can use watch to rebuild every time you edit a typescript fil
 
 ## development: linting
 
-to lint the typescript files  
+to lint the code (the player, the tests and the examples)  
 
 `npm run lint`
+
+## development: tests
+
+there are two kinds of tests, both use the test runner of nodejs (node:test): unit tests that test every part of the player in nodejs (with a simulated browser), and browser tests that use the player in real browsers, using [Playwright](https://playwright.dev), install the browsers once:  
+
+`npx playwright install chromium firefox`
+
+to build the player, type check it, run the unit tests (they must cover all of the code) and the browser tests (in chromium):  
+
+`npm test`
+
+to run only the unit tests (without and with the coverage report):  
+
+`npm run test-unit`  
+`npm run test-coverage`
+
+to run the browser tests in other browsers, set **PLAYWRIGHT_BROWSERS** to a comma separated list of browsers (chromium, firefox, webkit), for example in a bash shell:  
+
+`PLAYWRIGHT_BROWSERS=chromium,firefox npm run test-browser`
+
+Note: firefox needs a computer with an audio output device, and Playwright's webkit for Windows has no Web Audio API (the player can't run in it)
+
+the simple player example has its own test, it builds the example, starts its server and uses the player UI in both player modes:  
+
+`npm run example-install` (only once)  
+`npm run test-example`
+
+to run a single test, use its name:  
+
+`node --test --test-name-pattern="seek while paused" "test/browser/*.test.js"`
 
 ## Changelog
 
@@ -480,7 +510,7 @@ follow the instructions in the previous section ["development: build"](#developm
 
 `git clone https://github.com/YOUR_GITHUB_USER/web-audio-api-player.git`
 
-when you are done coding, commit your local changes (if your commit is related to a ticket start your commit message with the "#TICKER_NUMBER", this will "link" the commit to the ticket)  
+when you are done coding, run the linting (`npm run lint`) and the tests (`npm test`, see ["development: tests"](#development-tests)), then commit your local changes (if your commit is related to a ticket start your commit message with the "#TICKER_NUMBER", this will "link" the commit to the ticket)  
 
 `git commit -m "#TICKER_NUMBER commit message"`
 
@@ -521,7 +551,6 @@ if you are interested in helping out 😊 by working on one of the following TOD
 * add support for more codecs? Note: the player should check which codecs are supported by the browser and compare that list with the ones defined in the sound sources, then the player should use the first codec that is supported and that is marked as "isPreferred", if none is marked as "isPreferred" use the first sources codec that is supported
 * write code tests!!! (goal ofc 100% coverage), add [tests coverage badge](https://coveralls.io)
 * add saucelabs (or similar) browser testing (and their badge [browser compatibility table badge](https://saucelabs.com/blog/new-open-sauce-ui-and-refreshed-build-status-badges) in readme) to add a test suite for all player features
-* use github actions for a CI/CD workflow
 * add live demo (via github pages?) for people to see how the player works
 * create a react example (vite server?)
 * create a vue.js example

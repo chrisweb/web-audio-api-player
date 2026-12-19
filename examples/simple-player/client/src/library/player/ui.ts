@@ -1,4 +1,5 @@
-﻿import { PlayerCore, IPlayOptions } from '../../../../../../dist/index.js'
+﻿import { PLAY_SOUND_NEXT } from '../../../../../../dist/index.js'
+import type { Player, PlayOptions } from '../../../../../../dist/index.js'
 
 interface IPlaylistTrack {
     song_title: string,
@@ -14,7 +15,7 @@ interface IPlaylistTrack {
 
 class PlayerUI {
 
-    public player: PlayerCore
+    public player: Player
     public playlist: IPlaylistTrack[]
 
     protected _buttonsBox: HTMLElement
@@ -26,7 +27,7 @@ class PlayerUI {
     protected _durationTime: HTMLElement
     protected _volumeNumber: HTMLElement
 
-    constructor(player: PlayerCore, playlist: IPlaylistTrack[]) {
+    constructor(player: Player, playlist: IPlaylistTrack[]) {
         this.player = player
         this.playlist = playlist
         this._prepareUI()
@@ -76,7 +77,7 @@ class PlayerUI {
 
         const albumCoverElement = document.getElementById('js-album_cover') as HTMLImageElement
 
-        albumCoverElement.src = 'http://127.0.0.1:35000/static/music/' + playlistTrackInfo.album_cover
+        albumCoverElement.src = '/static/music/' + playlistTrackInfo.album_cover
 
         const songDetailsElement = document.getElementById('js-song-details') as HTMLDivElement
         const songWebElement = document.getElementById('js-song-web') as HTMLAnchorElement
@@ -132,7 +133,7 @@ class PlayerUI {
 
         if ($button.id === 'js-previous-button') {
 
-            const playOptions: IPlayOptions = {
+            const playOptions: PlayOptions = {
                 whichSound: 'previous'
             }
 
@@ -142,8 +143,8 @@ class PlayerUI {
 
         if ($button.id === 'js-next-button') {
 
-            const playOptions: IPlayOptions = {
-                whichSound: PlayerCore.PLAY_SOUND_NEXT
+            const playOptions: PlayOptions = {
+                whichSound: PLAY_SOUND_NEXT
             }
 
             this.player.play(playOptions)
