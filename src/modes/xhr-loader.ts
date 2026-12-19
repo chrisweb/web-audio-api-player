@@ -2,6 +2,7 @@ import { PlayerError } from '../errors.ts'
 import type { Environment } from '../environment.ts'
 import type { CrossOrigin } from '../types.ts'
 import type { ProgressCallback } from './types.ts'
+import { abortReason } from './abort.ts'
 
 export type Loader = (url: string, signal: AbortSignal, onProgress: ProgressCallback) => Promise<ArrayBuffer>
 
@@ -9,13 +10,13 @@ export type Loader = (url: string, signal: AbortSignal, onProgress: ProgressCall
 export function createXhrLoader(environment: Pick<Environment, 'XMLHttpRequest'>, crossOrigin: CrossOrigin): Loader {
     return (url, signal, onProgress) => new Promise<ArrayBuffer>((resolve, reject) => {
         if (signal.aborted) {
-            reject(signal.reason)
+            reject(abortReason(signal))
             return
         }
         const request = new environment.XMLHttpRequest()
         const onAbort = (): void => {
             request.abort()
-            reject(signal.reason)
+            reject(abortReason(signal))
         }
         signal.addEventListener('abort', onAbort, { once: true })
         const settle = (): void => signal.removeEventListener('abort', onAbort)
