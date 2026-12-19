@@ -68,6 +68,8 @@ function browserEnvironment(globalObject = globalThis) {
                 globals.setTimeout(() => { throw error; });
             }
         },
+        setTimeout: (callback, ms) => globals.setTimeout(callback, ms),
+        clearTimeout: (id) => globals.clearTimeout(id),
     };
 }
 
@@ -80,11 +82,25 @@ function createAudioGraph(environment, options) {
             context = environment.createAudioContext();
             masterGain = null;
         }
-        // browsers without resume() run their context right away
-        if (context.state === 'suspended' && typeof context.resume === 'function') {
-            await context.resume();
-        }
         return context;
+    };
+    const resume = async () => {
+        const audioContext = await getContext();
+        // browsers without resume() run their context right away
+        if (audioContext.state === 'running' || typeof audioContext.resume !== 'function') {
+            return audioContext;
+        }
+        // without a user gesture Chrome and Firefox keep resume() pending until there is one,
+        // other browsers reject it: wait a moment, a context that didn't start is locked
+        let timer = 0;
+        const timeout = new Promise((resolve) => { timer = environment.setTimeout(resolve, options.resumeTimeout); });
+        await Promise.race([audioContext.resume().catch(() => { }), timeout]);
+        environment.clearTimeout(timer);
+        // (the type of state doesn't know that resume() changes it)
+        if (audioContext.state !== 'running') {
+            throw new PlayerError('play_not_allowed', 'the browser keeps audio locked until a user interaction');
+        }
+        return audioContext;
     };
     const getMasterGain = async () => {
         const audioContext = await getContext();
@@ -97,6 +113,7 @@ function createAudioGraph(environment, options) {
     };
     return {
         getContext,
+        resume,
         getMasterGain,
         setGain: async (newGain) => {
             gain = newGain;
@@ -110,11 +127,7 @@ function createAudioGraph(environment, options) {
             }
         },
         unlock: async () => {
-            const audioContext = await getContext();
-            // still suspended after resume(): locked (a context without resume() runs right away)
-            if (audioContext.state === 'suspended' && typeof audioContext.resume === 'function') {
-                throw new PlayerError('play_not_allowed', 'the browser keeps audio locked until a user interaction');
-            }
+            const audioContext = await resume();
             // playing a silent sample during a user interaction unlocks audio on iOS
             const source = audioContext.createBufferSource();
             source.buffer = audioContext.createBuffer(1, 1, 22050);
@@ -884,6 +897,9 @@ function playerOptionsOf(options) {
     }
     return resolved;
 }
+// ms: a suspended audio context that didn't start in this time is locked by the browser
+// (an allowed one starts within milliseconds)
+const RESUME_TIMEOUT = 1000;
 function createPlayer(options = {}) {
     return createPlayerWithEnvironment(options, browserEnvironment());
 }
@@ -903,7 +919,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
     }
     let volume = readInitialVolume(options.volume, options.persistVolume, environment.storage);
     let muted = false;
-    const graph = createAudioGraph(environment, { audioContext: userOptions.audioContext, gain: volumeToGain(volume), volumeTransitionTime: options.volumeTransitionTime });
+    const graph = createAudioGraph(environment, { audioContext: userOptions.audioContext, gain: volumeToGain(volume), volumeTransitionTime: options.volumeTransitionTime, resumeTimeout: RESUME_TIMEOUT });
     const mode = isAudioMode
             ? createAudioElementMode(graph, environment, { addAudioElementsToDom: options.addAudioElementsToDom, crossOrigin: options.crossOrigin })
             : createBufferMode(graph, createXhrLoader(environment, options.crossOrigin));
@@ -950,7 +966,10 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         record.state = nextState(record.state, event);
     };
     const isActive = (record) => record.state === SOUND_STATE_PLAYING || record.state === SOUND_STATE_PAUSED || record.state === SOUND_STATE_SEEKING;
-    const getCurrentTime = (record) => isActive(record) ? mode.getPosition(record) : record.position;
+    // only a playing sound moves: paused, pause() and seeks keep the position up to date, and
+    // while a seek is pending the mode can still report the old position (buffer mode swaps
+    // its source node after an await), the seek target is the position then
+    const getCurrentTime = (record) => record.state === SOUND_STATE_PLAYING ? mode.getPosition(record) : record.position;
     const emitQueueChange = () => {
         const callback = userOptions.onQueueChange;
         if (callback !== undefined) {
@@ -982,6 +1001,9 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
     const beginProgress = (record) => {
         endProgress();
         stopProgress = startProgressLoop(environment, options.playingProgressIntervalTime, () => {
+            if (record.state !== SOUND_STATE_PLAYING) {
+                return;
+            }
             const position = mode.getPosition(record);
             const duration = record.duration ?? 0;
             const percent = duration > 0 ? Math.round((position / duration) * 100) : 0;
@@ -1123,8 +1145,9 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
             }
             throw error;
         }
-        // the audio context is running and the master gain ready before anything starts
-        await graph.getMasterGain();
+        // the audio context runs before anything starts (rejects with play_not_allowed while
+        // the browser keeps audio locked)
+        await graph.resume();
         if (generation !== operation) {
             return view;
         }
@@ -1163,7 +1186,8 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         }
         operation += 1;
         if (record.state === SOUND_STATE_PLAYING || record.state === SOUND_STATE_SEEKING) {
-            const position = mode.pause(record);
+            const modePosition = mode.pause(record);
+            const position = record.state === SOUND_STATE_SEEKING ? record.position : modePosition;
             record.position = position;
             transition(record, 'pause');
             endProgress();

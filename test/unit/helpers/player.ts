@@ -1,4 +1,5 @@
 // a player on a fake PlaybackMode: the test decides when loads and starts finish and when sounds end
+import type { AudioGraph } from '../../../src/audio-graph.ts'
 import { createPlayerWithEnvironment } from '../../../src/player.ts'
 import { browserEnvironment } from '../../../src/environment.ts'
 import type { Environment } from '../../../src/environment.ts'
@@ -30,14 +31,19 @@ export interface FakeModeControl {
     setPosition(id: SoundId, seconds: number): void
     nextStartError: unknown
     nextLoadError: unknown
+    // like buffer mode: until the seek's new source node started (after an await), the mode
+    // reports the old position, and a pause or stop in between cancels the seek
+    lazySeek: boolean
 }
 
-export function createFakeMode(): { mode: PlaybackMode, control: FakeModeControl } {
+// graph: like the real modes, start() connects to the master gain (creates it on first use)
+export function createFakeMode(graph: () => AudioGraph | null = () => null): { mode: PlaybackMode, control: FakeModeControl } {
     const loaded = new Set<SoundRecord>()
     const records = new Map<SoundId, SoundRecord>()
     const pendingLoads = new Map<SoundId, Pending<void> & { onProgress: ProgressCallback }>()
     const pendingStarts = new Map<SoundId, Pending<boolean>>()
     const endings = new Map<SoundId, () => void>()
+    let interruptions = 0
     const positions = new Map<SoundId, number>()
     const control: FakeModeControl = {
         calls: [],
@@ -46,6 +52,7 @@ export function createFakeMode(): { mode: PlaybackMode, control: FakeModeControl
         loadDuration: 10,
         nextStartError: null,
         nextLoadError: null,
+        lazySeek: false,
         finishLoad: (id) => {
             const record = records.get(id) as SoundRecord
             loaded.add(record)
@@ -91,6 +98,7 @@ export function createFakeMode(): { mode: PlaybackMode, control: FakeModeControl
         },
         start: (sound, position, onEnded) => {
             control.calls.push(`start ${String(sound.id)} ${position}`)
+            void graph()?.getMasterGain()
             endings.set(sound.id, onEnded)
             positions.set(sound.id, position)
             if (control.nextStartError !== null) {
@@ -107,14 +115,23 @@ export function createFakeMode(): { mode: PlaybackMode, control: FakeModeControl
         },
         pause: (sound) => {
             control.calls.push(`pause ${String(sound.id)}`)
+            interruptions += 1
             return positions.get(sound.id) ?? sound.position
         },
         seek: async (sound, position) => {
             control.calls.push(`seek ${String(sound.id)} ${position}`)
+            if (control.lazySeek) {
+                const before = interruptions
+                await new Promise((resolve) => setTimeout(resolve, 30))
+                if (interruptions !== before) {
+                    return
+                }
+            }
             positions.set(sound.id, position)
         },
         stop: (sound) => {
             control.calls.push(`stop ${String(sound.id)}`)
+            interruptions += 1
             positions.delete(sound.id)
         },
         getPosition: (sound) => positions.get(sound.id) ?? sound.position,
@@ -144,8 +161,12 @@ export async function cleanupPlayers(): Promise<void> {
 export function createTestPlayer(options: PlayerOptions = {}, browserOptions: InstallBrowserOptions = {}, changeEnvironment: (environment: Environment) => Environment = (environment) => environment) {
     const browser = installBrowser(browserOptions)
     const environment = changeEnvironment(browserEnvironment(browser.globals))
-    const { mode, control } = createFakeMode()
-    const player = createPlayerWithEnvironment({ persistVolume: false, ...options }, environment, () => mode)
+    let graph: AudioGraph | null = null
+    const { mode, control } = createFakeMode(() => graph)
+    const player = createPlayerWithEnvironment({ persistVolume: false, ...options }, environment, (playerGraph) => {
+        graph = playerGraph
+        return mode
+    })
     const testPlayer = {
         player,
         control,

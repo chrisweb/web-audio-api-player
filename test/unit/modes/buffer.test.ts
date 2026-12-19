@@ -11,7 +11,7 @@ import { installBrowser } from '../helpers/browser.ts'
 
 async function setup(loader: Loader = async (_url, _signal, onProgress) => { onProgress(100, 8, 8); return new ArrayBuffer(8) }) {
     const browser = installBrowser()
-    const graph = createAudioGraph(browserEnvironment(browser.globals), { gain: 1, volumeTransitionTime: 100 })
+    const graph = createAudioGraph(browserEnvironment(browser.globals), { gain: 1, volumeTransitionTime: 100, resumeTimeout: 1000 })
     const context = await graph.getContext()
     let now = 0
     Object.defineProperty(context, 'currentTime', { get: () => now })

@@ -20,8 +20,8 @@ for (const browserName of browserNames()) {
 
             test(`visibilityWatch option pauses when hidden [${AUDIO}]`, async () => {
                 const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
-                    const { PlayerCore } = await import('/player.js')
-                    const p = new PlayerCore({ loadPlayerMode: mode, persistVolume: false, visibilityWatch: true })
+                    const { createPlayer } = await import('/player.js')
+                    const p = createPlayer({ loadPlayerMode: mode, persistVolume: false, visibilityWatch: true })
                     const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(3), codec: 'wav' } } })
                     await p.play(); await waitPlaying(s); await sleep(300)
                     hide(true); await sleep(200)
@@ -33,8 +33,8 @@ for (const browserName of browserNames()) {
 
             test(`visibility visible again resumes [${AUDIO}]`, async () => {
                 const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
-                    const { PlayerCore } = await import('/player.js')
-                    const p = new PlayerCore({ loadPlayerMode: mode, persistVolume: false, visibilityWatch: true })
+                    const { createPlayer } = await import('/player.js')
+                    const p = createPlayer({ loadPlayerMode: mode, persistVolume: false, visibilityWatch: true })
                     const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(3), codec: 'wav' } } })
                     await p.play(); await waitPlaying(s); await sleep(300)
                     hide(true); await sleep(200)
@@ -49,8 +49,8 @@ for (const browserName of browserNames()) {
 
             test(`setVisibilityWatch(false) removes the listener [${AUDIO}]`, async () => {
                 const { result: r, errors, countListeners } = await runInPlayerPage(browser, build, async (mode) => {
-                    const { PlayerCore } = await import('/player.js')
-                    const p = new PlayerCore({ loadPlayerMode: mode, persistVolume: false })
+                    const { createPlayer } = await import('/player.js')
+                    const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
                     p.setVisibilityWatch(true)
                     p.setVisibilityWatch(false)
                     const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(3), codec: 'wav' } } })
@@ -67,8 +67,8 @@ for (const browserName of browserNames()) {
 
             test(`setVisibilityWatch(true) twice adds one listener [${AUDIO}]`, { skip: !canCountListeners && 'counting listeners needs Chromium' }, async () => {
                 const { errors, countListeners } = await runInPlayerPage(browser, build, async (mode) => {
-                    const { PlayerCore } = await import('/player.js')
-                    window.player = new PlayerCore({ loadPlayerMode: mode, persistVolume: false })
+                    const { createPlayer } = await import('/player.js')
+                    window.player = createPlayer({ loadPlayerMode: mode, persistVolume: false })
                     window.player.setVisibilityWatch(true)
                     window.player.setVisibilityWatch(true)
                 }, AUDIO)
@@ -78,18 +78,18 @@ for (const browserName of browserNames()) {
 
             test(`a constructor that throws leaves no visibility listener [${AUDIO}]`, { skip: !canCountListeners && 'counting listeners needs Chromium' }, async () => {
                 const { result: r, errors, countListeners } = await runInPlayerPage(browser, build, async (mode) => {
-                    const { PlayerCore } = await import('/player.js')
+                    const { createPlayer } = await import('/player.js')
                     // a browser without the Web Audio API
                     window.AudioContext = undefined
                     window.webkitAudioContext = undefined
                     try {
-                        new PlayerCore({ loadPlayerMode: mode, persistVolume: false, visibilityWatch: true })
+                        createPlayer({ loadPlayerMode: mode, persistVolume: false, visibilityWatch: true })
                         return { error: null }
                     } catch (error) {
-                        return { error: error.message }
+                        return { error: error.code }
                     }
                 }, AUDIO)
-                assert.equal(r.error, 'audio context is not supported by this device')
+                assert.equal(r.error, 'not_supported')
                 assert.deepEqual(await countListeners(['visibilitychange']), { visibilitychange: 0 })
                 assert.deepEqual(errors, [])
             })
@@ -97,8 +97,8 @@ for (const browserName of browserNames()) {
             for (const mode of MODES) {
                 test(`disconnect() removes the visibility listener [${mode}]`, async () => {
                     const { result: r, errors, countListeners } = await runInPlayerPage(browser, build, async (mode) => {
-                        const { PlayerCore } = await import('/player.js')
-                        const p = new PlayerCore({ loadPlayerMode: mode, persistVolume: false, visibilityWatch: true })
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false, visibilityWatch: true })
                         const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(3), codec: 'wav' } } })
                         await p.play(); await waitPlaying(s); await sleep(300)
                         await p.disconnect()
@@ -117,8 +117,8 @@ for (const browserName of browserNames()) {
 
                 test(`unlock listeners are removed after the first interaction [${mode}]`, { skip: !canCountListeners && 'counting listeners needs Chromium' }, async () => {
                     const { page, errors, countListeners } = await runInPlayerPage(browser, build, async (mode) => {
-                        const { PlayerCore } = await import('/player.js')
-                        window.player = new PlayerCore({ loadPlayerMode: mode, persistVolume: false, unlockAudioOnFirstUserInteraction: true })
+                        const { createPlayer } = await import('/player.js')
+                        window.player = createPlayer({ loadPlayerMode: mode, persistVolume: false, unlockAudioOnFirstUserInteraction: true })
                     }, mode)
                     const before = await countListeners(UNLOCK_EVENTS)
                     await page.mouse.click(10, 10)

@@ -12,7 +12,7 @@ type PlayBehaviour = () => Promise<void>
 async function setup(modeOptions: { addAudioElementsToDom?: boolean, crossOrigin?: 'anonymous' | 'use-credentials' } = {}) {
     const browser = installBrowser()
     const environment = browserEnvironment(browser.globals)
-    const graph = createAudioGraph(environment, { gain: 1, volumeTransitionTime: 100 })
+    const graph = createAudioGraph(environment, { gain: 1, volumeTransitionTime: 100, resumeTimeout: 1000 })
     const context = await graph.getContext()
     const connections: string[] = []
     let sourceNode: MediaElementAudioSourceNode | null = null

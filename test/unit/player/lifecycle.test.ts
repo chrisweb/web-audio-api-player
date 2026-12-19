@@ -196,3 +196,29 @@ test('disconnect: no listener left, every later call fails with disconnected', a
     }
     await t.browser.restore()
 })
+
+test('play() rejects with play_not_allowed while the browser keeps audio locked, plays once a user gesture unlocked it', async () => {
+    let locked = true
+    const t = createTestPlayer({}, {}, (environment) => ({
+        ...environment,
+        createAudioContext: () => {
+            const context = environment.createAudioContext()
+            const resume = context.resume.bind(context)
+            // like Chrome and Firefox without a user gesture: resume() stays pending until there is one
+            context.resume = () => locked ? new Promise(() => {}) : resume()
+            return context
+        },
+        // the player's wait for resume() passes right away
+        setTimeout: (callback) => { callback(); return 0 },
+    }))
+    const sound = t.add('a')
+    await assert.rejects(t.player.play(), { name: 'PlayerError', code: 'play_not_allowed' })
+    assert.equal(sound.state, 'sound_state_stopped')
+    assert.equal(t.control.calls.some((call) => call.startsWith('start')), false)
+    // the context exists all along, for an app that builds its own nodes
+    assert.equal((await t.player.getAudioContext()).state, 'suspended')
+    locked = false
+    await t.player.play()
+    assert.equal(sound.state, 'sound_state_playing')
+    await t.restore()
+})

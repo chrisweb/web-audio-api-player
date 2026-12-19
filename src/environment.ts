@@ -19,6 +19,8 @@ export interface Environment {
     // shows an error in the console as uncaught, without stopping the caller
     // (exceptions of the app's callbacks, errors nobody awaits without onError)
     reportError(error: unknown): void
+    setTimeout(callback: () => void, ms: number): number
+    clearTimeout(id: number): void
 }
 
 interface BrowserGlobals {
@@ -32,7 +34,8 @@ interface BrowserGlobals {
     XMLHttpRequest: typeof XMLHttpRequest
     // since 2021 (Chrome 95, Firefox 93, Safari 15.4)
     reportError?: (error: unknown) => void
-    setTimeout: typeof setTimeout
+    setTimeout: (callback: () => void, ms?: number) => number
+    clearTimeout: (id: number) => void
 }
 
 function readStorage(globals: BrowserGlobals): VolumeStorage | null {
@@ -74,5 +77,7 @@ export function browserEnvironment(globalObject: typeof globalThis = globalThis)
                 globals.setTimeout(() => { throw error })
             }
         },
+        setTimeout: (callback, ms) => globals.setTimeout(callback, ms),
+        clearTimeout: (id) => globals.clearTimeout(id),
     }
 }

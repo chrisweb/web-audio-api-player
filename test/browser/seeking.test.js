@@ -16,22 +16,25 @@ for (const browserName of browserNames()) {
             for (const mode of MODES) {
                 test(`seek while playing, with playNextOnEnded false [${mode}]`, async () => {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
-                        const { PlayerCore } = await import('/player.js')
-                        const p = new PlayerCore({ loadPlayerMode: mode, persistVolume: false, playNextOnEnded: false })
-                        const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(4), codec: 'wav' } } })
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false, playNextOnEnded: false })
+                        let resumed = 0
+                        const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(4), codec: 'wav' }, onResumed: () => resumed++ } })
                         await p.play(); await waitPlaying(s); await sleep(300)
                         await p.setPositionInSeconds(2); await waitPlaying(s); await sleep(300)
-                        return snap(s)
+                        return { ...snap(s), resumed }
                     }, mode)
                     assert.equal(r.state, PLAYING)
+                    // a seek is not a resume (6.0)
+                    assert.equal(r.resumed, 0)
                     assert.ok(near(r.t, 2.3) && near(r.real, 2.3), JSON.stringify(r))
                     assert.deepEqual(errors, [])
                 })
 
                 test(`seek after play with playTimeOffset [${mode}]`, async () => {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
-                        const { PlayerCore } = await import('/player.js')
-                        const p = new PlayerCore({ loadPlayerMode: mode, persistVolume: false })
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
                         const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(4), codec: 'wav' } } })
                         await p.play({ playTimeOffset: 1 }); await waitPlaying(s); await sleep(300)
                         const beforeSeek = snap(s)
@@ -46,8 +49,8 @@ for (const browserName of browserNames()) {
 
                 test(`seek while paused, then resume [${mode}]`, async () => {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
-                        const { PlayerCore } = await import('/player.js')
-                        const p = new PlayerCore({ loadPlayerMode: mode, persistVolume: false })
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
                         const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(4), codec: 'wav' } } })
                         await p.play(); await waitPlaying(s); await sleep(400)
                         await p.pause(); await sleep(200)
@@ -62,8 +65,8 @@ for (const browserName of browserNames()) {
 
                 test(`seek before the first play [${mode}]`, async () => {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
-                        const { PlayerCore } = await import('/player.js')
-                        const p = new PlayerCore({ loadPlayerMode: mode, persistVolume: false })
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
                         const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(4), codec: 'wav' }, duration: 4 } })
                         await p.setPositionInSeconds(2.5)
                         await p.play(); await waitPlaying(s); await sleep(300)
@@ -76,8 +79,8 @@ for (const browserName of browserNames()) {
 
                 test(`pause while a seek starts playback [${mode}]`, async () => {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
-                        const { PlayerCore } = await import('/player.js')
-                        const p = new PlayerCore({ loadPlayerMode: mode, persistVolume: false })
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
                         const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(4), codec: 'wav' } } })
                         await p.play(); await waitPlaying(s); await sleep(300)
                         p.setPosition(50)

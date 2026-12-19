@@ -8,11 +8,16 @@ export interface AudioGraphOptions {
     gain: number
     // ms
     volumeTransitionTime: number
+    // ms: how long resume() waits for a suspended context to start
+    resumeTimeout: number
 }
 
 // the AudioContext and the player's master gain node: every sound connects to it
 export interface AudioGraph {
+    // the context, created on first use, not started (decoding and building nodes don't need that)
     getContext(): Promise<AudioContext>
+    // starts the context: rejects with play_not_allowed while the browser keeps audio locked
+    resume(): Promise<AudioContext>
     getMasterGain(): Promise<GainNode>
     setGain(gain: number): Promise<void>
     freeze(): Promise<void>
@@ -31,11 +36,26 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
             context = environment.createAudioContext()
             masterGain = null
         }
-        // browsers without resume() run their context right away
-        if (context.state === 'suspended' && typeof context.resume === 'function') {
-            await context.resume()
-        }
         return context
+    }
+
+    const resume = async (): Promise<AudioContext> => {
+        const audioContext = await getContext()
+        // browsers without resume() run their context right away
+        if (audioContext.state === 'running' || typeof audioContext.resume !== 'function') {
+            return audioContext
+        }
+        // without a user gesture Chrome and Firefox keep resume() pending until there is one,
+        // other browsers reject it: wait a moment, a context that didn't start is locked
+        let timer = 0
+        const timeout = new Promise<void>((resolve) => { timer = environment.setTimeout(resolve, options.resumeTimeout) })
+        await Promise.race([audioContext.resume().catch(() => {}), timeout])
+        environment.clearTimeout(timer)
+        // (the type of state doesn't know that resume() changes it)
+        if ((audioContext.state as AudioContextState) !== 'running') {
+            throw new PlayerError('play_not_allowed', 'the browser keeps audio locked until a user interaction')
+        }
+        return audioContext
     }
 
     const getMasterGain = async (): Promise<GainNode> => {
@@ -50,6 +70,7 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
 
     return {
         getContext,
+        resume,
         getMasterGain,
         setGain: async (newGain) => {
             gain = newGain
@@ -63,11 +84,7 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
             }
         },
         unlock: async () => {
-            const audioContext = await getContext()
-            // still suspended after resume(): locked (a context without resume() runs right away)
-            if (audioContext.state === 'suspended' && typeof audioContext.resume === 'function') {
-                throw new PlayerError('play_not_allowed', 'the browser keeps audio locked until a user interaction')
-            }
+            const audioContext = await resume()
             // playing a silent sample during a user interaction unlocks audio on iOS
             const source = audioContext.createBufferSource()
             source.buffer = audioContext.createBuffer(1, 1, 22050)

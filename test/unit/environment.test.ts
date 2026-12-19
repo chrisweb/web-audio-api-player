@@ -84,3 +84,15 @@ test('a localStorage that throws on access gives no storage', async () => {
     assert.equal(browserEnvironment(browser.globals).storage, null)
     await browser.restore()
 })
+
+test('setTimeout and clearTimeout use the browser timers', async () => {
+    const browser = installBrowser()
+    const environment = browserEnvironment(browser.globals)
+    const fired: string[] = []
+    environment.setTimeout(() => fired.push('kept'), 5)
+    const cancelled = environment.setTimeout(() => fired.push('cancelled'), 5)
+    environment.clearTimeout(cancelled)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    assert.deepEqual(fired, ['kept'])
+    await browser.restore()
+})

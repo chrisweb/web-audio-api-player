@@ -57,10 +57,17 @@ export function browserNames() {
     return names
 }
 
-export async function launch(browserName) {
+// { autoplay: false }: chromium with the autoplay policy of its desktop version, audio needs a
+// user gesture (headless chromium allows autoplay by default), no audio clock check then:
+// its resume() would wait for a gesture
+export async function launch(browserName, { autoplay = true } = {}) {
+    if (!autoplay && browserName !== 'chromium') {
+        throw new Error('launch without autoplay is only set up for chromium')
+    }
+    const options = autoplay ? LAUNCH_OPTIONS[browserName] : { args: ['--autoplay-policy=document-user-activation-required', '--disable-audio-output'] }
     let browser
     try {
-        browser = await BROWSER_TYPES[browserName].launch({ headless: true, timeout: LAUNCH_TIMEOUT, ...LAUNCH_OPTIONS[browserName] })
+        browser = await BROWSER_TYPES[browserName].launch({ headless: true, timeout: LAUNCH_TIMEOUT, ...options })
     } catch (error) {
         if (/Executable doesn't exist/i.test(error.message)) {
             throw new Error(`${browserName} is not installed, run: npx playwright install ${browserName}`, { cause: error })
@@ -68,7 +75,9 @@ export async function launch(browserName) {
         throw error
     }
     try {
-        await checkAudioOutput(browser, browserName)
+        if (autoplay) {
+            await checkAudioOutput(browser, browserName)
+        }
     } catch (error) {
         await browser.close()
         throw error
@@ -114,7 +123,11 @@ export async function closePages() {
     await Promise.all(contexts.map((context) => context.close()))
 }
 
-export async function openPlayerPage(browser, build) {
+// the result of a page script started by runOnPageLoad()
+const RESULT_PREFIX = 'page script result: '
+
+// onLoad: { pageFunction, arg } runs as a script of the page itself (see runOnPageLoad())
+export async function openPlayerPage(browser, build, onLoad = null) {
     const context = await browser.newContext()
     openContexts.push(context)
     const page = await context.newPage()
@@ -125,13 +138,35 @@ export async function openPlayerPage(browser, build) {
             errors.push(`console.error: ${message.text()}`)
         }
     })
+    let pageScript = ''
+    let onLoadResult = null
+    if (onLoad !== null) {
+        const prefix = JSON.stringify(RESULT_PREFIX)
+        pageScript = `<script type="module">
+            (${onLoad.pageFunction.toString()})(${JSON.stringify(onLoad.arg)}).then(
+                (result) => console.log(${prefix} + JSON.stringify({ result })),
+                (error) => console.log(${prefix} + JSON.stringify({ error: String(error) })),
+            )
+        </script>`
+        onLoadResult = withTimeout(new Promise((resolve) => {
+            page.on('console', (message) => {
+                if (message.text().startsWith(RESULT_PREFIX)) {
+                    resolve(JSON.parse(message.text().slice(RESULT_PREFIX.length)))
+                }
+            })
+        }), EVALUATE_TIMEOUT, 'the page script')
+    }
     await page.addInitScript(installPageHelpers)
     await page.route(`${ORIGIN}/**`, (route) => {
         const url = new URL(route.request().url())
         if (url.pathname === '/player.js') {
             return route.fulfill({ path: path.join(DIST_DIRECTORY, build), contentType: 'text/javascript' })
         }
-        return route.fulfill({ body: '<!doctype html><html><head><link rel="icon" href="data:,"></head><body></body></html>', contentType: 'text/html' })
+        // a missing file
+        if (url.pathname.startsWith('/404/')) {
+            return route.fulfill({ status: 404, body: 'not found', contentType: 'text/plain' })
+        }
+        return route.fulfill({ body: `<!doctype html><html><head><link rel="icon" href="data:,"></head><body>${pageScript}</body></html>`, contentType: 'text/html' })
     })
     await page.goto(`${ORIGIN}/`)
 
@@ -144,7 +179,7 @@ export async function openPlayerPage(browser, build) {
         return Object.fromEntries(types.map((type) => [type, listeners.filter((listener) => listener.type === type).length]))
     }
 
-    return { page, context, errors, countListeners }
+    return { page, context, errors, countListeners, onLoadResult }
 }
 
 // opens a player page and runs pageFunction(arg) in it, returns its result
@@ -152,6 +187,17 @@ export async function openPlayerPage(browser, build) {
 export async function runInPlayerPage(browser, build, pageFunction, arg) {
     const opened = await openPlayerPage(browser, build)
     const result = await evaluateInPage(opened.page, pageFunction, arg)
+    return { ...opened, result }
+}
+
+// like runInPlayerPage(), but pageFunction(arg) runs as a script of the page when it loads:
+// page.evaluate() runs code as if the user had interacted with the page, which unlocks audio
+export async function runOnPageLoad(browser, build, pageFunction, arg) {
+    const opened = await openPlayerPage(browser, build, { pageFunction, arg })
+    const { result, error } = await opened.onLoadResult
+    if (error !== undefined) {
+        throw new Error(`the page script failed: ${error}`)
+    }
     return { ...opened, result }
 }
 

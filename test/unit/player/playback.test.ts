@@ -7,6 +7,7 @@ import {
     SOUND_STATE_LOADING as LOADING,
     SOUND_STATE_PLAYING as PLAYING,
     SOUND_STATE_PAUSED as PAUSED,
+    SOUND_STATE_SEEKING as SEEKING,
     PLAY_SOUND_NEXT,
 } from '../../../src/constants.ts'
 
@@ -362,5 +363,40 @@ test('positions while the duration is unknown', async () => {
     assert.equal(sound.getCurrentTime(), 0)
     await t.player.loadSound(sound, 'after_loading_seek')
     assert.deepEqual(seeks, [[0, 0, 3], [0, 0, 0], [0, 0, 0]])
+    await t.restore()
+})
+
+test('pause during a seek keeps the seek target, also before the mode reports it (buffer mode)', async () => {
+    const t = createTestPlayer()
+    t.control.lazySeek = true
+    const sound = t.add('a', { duration: 10 })
+    await t.player.play()
+    t.control.setPosition('a', 0.3)
+    const seeking = t.player.setPositionInSeconds(6)
+    await t.player.pause()
+    await seeking
+    assert.equal(sound.state, PAUSED)
+    assert.equal(sound.getCurrentTime(), 6)
+    await t.player.play()
+    assert.deepEqual(t.control.calls.slice(-1), ['start a 6'])
+    await t.restore()
+})
+
+test('while a seek is pending the current time is the seek target, progress reports wait for the seek', async () => {
+    const reports: number[][] = []
+    const t = createTestPlayer({ playingProgressIntervalTime: 0 })
+    t.control.lazySeek = true
+    const sound = t.player.addSoundToQueue({ soundAttributes: { id: 'a', source: { url: 'a.mp3' }, duration: 10, onPlaying: (...args) => reports.push(args) } })
+    await t.player.play()
+    t.control.setPosition('a', 0.3)
+    const seeking = t.player.setPositionInSeconds(6)
+    const before = reports.length
+    await new Promise((resolve) => setTimeout(resolve, 15))
+    assert.equal(sound.state, SEEKING)
+    assert.equal(sound.getCurrentTime(), 6)
+    assert.equal(reports.length, before)
+    await seeking
+    await new Promise((resolve) => setTimeout(resolve, 15))
+    assert.deepEqual(reports[reports.length - 1], [60, 10, 6])
     await t.restore()
 })

@@ -102,6 +102,10 @@ function playerOptionsOf(options: PlayerOptions): ResolvedOptions {
     return resolved
 }
 
+// ms: a suspended audio context that didn't start in this time is locked by the browser
+// (an allowed one starts within milliseconds)
+const RESUME_TIMEOUT = 1000
+
 export function createPlayer(options: PlayerOptions = {}): Player {
     return createPlayerWithEnvironment(options, browserEnvironment())
 }
@@ -125,7 +129,7 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
 
     let volume = readInitialVolume(options.volume, options.persistVolume, environment.storage)
     let muted = false
-    const graph = createAudioGraph(environment, { audioContext: userOptions.audioContext, gain: volumeToGain(volume), volumeTransitionTime: options.volumeTransitionTime })
+    const graph = createAudioGraph(environment, { audioContext: userOptions.audioContext, gain: volumeToGain(volume), volumeTransitionTime: options.volumeTransitionTime, resumeTimeout: RESUME_TIMEOUT })
     const mode = createMode !== undefined
         ? createMode(graph)
         : isAudioMode
@@ -182,7 +186,10 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
 
     const isActive = (record: SoundRecord): boolean => record.state === SOUND_STATE_PLAYING || record.state === SOUND_STATE_PAUSED || record.state === SOUND_STATE_SEEKING
 
-    const getCurrentTime = (record: SoundRecord): number => isActive(record) ? mode.getPosition(record) : record.position
+    // only a playing sound moves: paused, pause() and seeks keep the position up to date, and
+    // while a seek is pending the mode can still report the old position (buffer mode swaps
+    // its source node after an await), the seek target is the position then
+    const getCurrentTime = (record: SoundRecord): number => record.state === SOUND_STATE_PLAYING ? mode.getPosition(record) : record.position
 
     const emitQueueChange = (): void => {
         const callback = userOptions.onQueueChange
@@ -220,6 +227,9 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
     const beginProgress = (record: SoundRecord): void => {
         endProgress()
         stopProgress = startProgressLoop(environment, options.playingProgressIntervalTime, () => {
+            if (record.state !== SOUND_STATE_PLAYING) {
+                return
+            }
             const position = mode.getPosition(record)
             const duration = record.duration ?? 0
             const percent = duration > 0 ? Math.round((position / duration) * 100) : 0
@@ -366,8 +376,9 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
             }
             throw error
         }
-        // the audio context is running and the master gain ready before anything starts
-        await graph.getMasterGain()
+        // the audio context runs before anything starts (rejects with play_not_allowed while
+        // the browser keeps audio locked)
+        await graph.resume()
         if (generation !== operation) {
             return view
         }
@@ -405,7 +416,8 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         }
         operation += 1
         if (record.state === SOUND_STATE_PLAYING || record.state === SOUND_STATE_SEEKING) {
-            const position = mode.pause(record)
+            const modePosition = mode.pause(record)
+            const position = record.state === SOUND_STATE_SEEKING ? record.position : modePosition
             record.position = position
             transition(record, 'pause')
             endProgress()
