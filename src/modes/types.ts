@@ -1,0 +1,27 @@
+import type { SoundRecord } from '../sound.ts'
+
+export type ProgressCallback = (percent: number, total: number, loaded: number) => void
+
+// what the player needs from a player mode; each mode keeps its browser objects
+// (source nodes, gain nodes, the audio element) to itself
+export interface PlaybackMode {
+    isLoaded(sound: SoundRecord): boolean
+    // fills the sound's duration (unless set manually) and the mode's data,
+    // rejects with a PlayerError (load_failed, decode_failed) or with the signal's reason
+    load(sound: SoundRecord, signal: AbortSignal, onProgress: ProgressCallback): Promise<void>
+    // resolves true once audio plays, false when a pause, a stop or another start
+    // interrupted it (then onEnded never gets called), rejects with PlayerError play_not_allowed;
+    // onEnded only fires for the real end of the playback this start began
+    start(sound: SoundRecord, position: number, onEnded: () => void): Promise<boolean>
+    // returns the position (seconds)
+    pause(sound: SoundRecord): number
+    seek(sound: SoundRecord, position: number): Promise<void>
+    stop(sound: SoundRecord): void
+    // always a number (seconds)
+    getPosition(sound: SoundRecord): number
+    // applies the sound's loop and gain to what is playing
+    applySettings(sound: SoundRecord): void
+    // called during a user interaction (mobile browsers)
+    unlock?(): void
+    dispose(): void
+}
