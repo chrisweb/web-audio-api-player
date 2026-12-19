@@ -102,8 +102,8 @@ function playerOptionsOf(options: PlayerOptions): ResolvedOptions {
     return resolved
 }
 
-// ms: a suspended audio context that didn't start in this time is locked by the browser
-// (an allowed one starts within milliseconds)
+// ms: when the browser can't tell whether audio is allowed (see Environment.isAudioAllowed),
+// a suspended audio context that didn't start in this time is locked by the browser
 const RESUME_TIMEOUT = 1000
 
 export function createPlayer(options: PlayerOptions = {}): Player {

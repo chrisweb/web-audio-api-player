@@ -70,9 +70,19 @@ function browserEnvironment(globalObject = globalThis) {
         },
         setTimeout: (callback, ms) => globals.setTimeout(callback, ms),
         clearTimeout: (id) => globals.clearTimeout(id),
+        isAudioAllowed: () => {
+            const navigator = globals.navigator;
+            const policy = navigator?.getAutoplayPolicy?.('audiocontext');
+            if (policy === 'allowed' || policy === 'disallowed') {
+                return policy === 'allowed';
+            }
+            // during a user interaction audio is always allowed
+            return navigator?.userActivation?.isActive === true ? true : null;
+        },
     };
 }
 
+const notAllowed = () => new PlayerError('play_not_allowed', 'the browser keeps audio locked until a user interaction');
 function createAudioGraph(environment, options) {
     let context = options.audioContext ?? null;
     let masterGain = null;
@@ -90,15 +100,26 @@ function createAudioGraph(environment, options) {
         if (audioContext.state === 'running' || typeof audioContext.resume !== 'function') {
             return audioContext;
         }
-        // without a user gesture Chrome and Firefox keep resume() pending until there is one,
-        // other browsers reject it: wait a moment, a context that didn't start is locked
-        let timer = 0;
-        const timeout = new Promise((resolve) => { timer = environment.setTimeout(resolve, options.resumeTimeout); });
-        await Promise.race([audioContext.resume().catch(() => { }), timeout]);
-        environment.clearTimeout(timer);
+        const allowed = environment.isAudioAllowed();
+        if (allowed === false) {
+            throw notAllowed();
+        }
+        const resumed = audioContext.resume().catch(() => { });
+        if (allowed) {
+            // starting can take a while (opening the audio output), wait for it
+            await resumed;
+        }
+        else {
+            // without a user gesture Chrome and Firefox keep resume() pending until there is
+            // one, other browsers reject it: wait a moment, a context that didn't start is locked
+            let timer = 0;
+            const timeout = new Promise((resolve) => { timer = environment.setTimeout(resolve, options.resumeTimeout); });
+            await Promise.race([resumed, timeout]);
+            environment.clearTimeout(timer);
+        }
         // (the type of state doesn't know that resume() changes it)
         if (audioContext.state !== 'running') {
-            throw new PlayerError('play_not_allowed', 'the browser keeps audio locked until a user interaction');
+            throw notAllowed();
         }
         return audioContext;
     };
@@ -897,8 +918,8 @@ function playerOptionsOf(options) {
     }
     return resolved;
 }
-// ms: a suspended audio context that didn't start in this time is locked by the browser
-// (an allowed one starts within milliseconds)
+// ms: when the browser can't tell whether audio is allowed (see Environment.isAudioAllowed),
+// a suspended audio context that didn't start in this time is locked by the browser
 const RESUME_TIMEOUT = 1000;
 function createPlayer(options = {}) {
     return createPlayerWithEnvironment(options, browserEnvironment());

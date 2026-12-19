@@ -96,3 +96,19 @@ test('setTimeout and clearTimeout use the browser timers', async () => {
     assert.deepEqual(fired, ['kept'])
     await browser.restore()
 })
+
+test('isAudioAllowed: the autoplay policy (Firefox), else whether a user interaction is in progress, else unknown', async () => {
+    const browser = installBrowser()
+    const withNavigator = (navigator: unknown) => browserEnvironment({ ...browser.window, document: browser.window.document, navigator } as unknown as typeof globalThis)
+    assert.equal(withNavigator({ getAutoplayPolicy: () => 'allowed' }).isAudioAllowed(), true)
+    assert.equal(withNavigator({ getAutoplayPolicy: () => 'disallowed', userActivation: { isActive: true } }).isAudioAllowed(), false)
+    assert.equal(withNavigator({ getAutoplayPolicy: () => 'allowed-muted', userActivation: { isActive: true } }).isAudioAllowed(), true)
+    assert.equal(withNavigator({ userActivation: { isActive: true } }).isAudioAllowed(), true)
+    assert.equal(withNavigator({ userActivation: { isActive: false } }).isAudioAllowed(), null)
+    assert.equal(withNavigator({}).isAudioAllowed(), null)
+    assert.equal(withNavigator(undefined).isAudioAllowed(), null)
+    let asked = ''
+    withNavigator({ getAutoplayPolicy: (type: string) => { asked = type; return 'allowed' } }).isAudioAllowed()
+    assert.equal(asked, 'audiocontext')
+    await browser.restore()
+})

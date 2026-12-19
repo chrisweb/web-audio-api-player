@@ -141,3 +141,30 @@ test('a resume() that takes a moment is waited for', async () => {
     await graph.dispose()
     await browser.restore()
 })
+
+test('a browser that says audio is allowed: resume() waits for a context that needs longer to start', async () => {
+    const browser = installBrowser()
+    const slow = new MockAudioContext() as unknown as AudioContext
+    const resume = slow.resume.bind(slow)
+    // like Firefox while it opens a slow audio output
+    slow.resume = () => new Promise((resolve) => { setTimeout(() => resolve(resume()), 50) })
+    const environment = { ...browserEnvironment(browser.globals), isAudioAllowed: () => true }
+    const graph = createAudioGraph(environment, { ...options, audioContext: slow, resumeTimeout: 10 })
+    assert.equal(await graph.resume(), slow)
+    assert.equal(slow.state, 'running')
+    await graph.dispose()
+    await browser.restore()
+})
+
+test('a browser that says audio is not allowed: resume() rejects right away', async () => {
+    const browser = installBrowser()
+    const environment = { ...browserEnvironment(browser.globals), isAudioAllowed: () => false }
+    const graph = createAudioGraph(environment, { ...options, audioContext: lockedContext(), resumeTimeout: 60000 })
+    const outcome = await Promise.race([
+        graph.resume().then(() => 'resolved', (error: { code: string }) => error.code),
+        new Promise((resolve) => { setTimeout(() => resolve('still waiting'), 200) }),
+    ])
+    assert.equal(outcome, 'play_not_allowed')
+    await graph.dispose()
+    await browser.restore()
+})

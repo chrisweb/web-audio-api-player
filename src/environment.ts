@@ -21,6 +21,8 @@ export interface Environment {
     reportError(error: unknown): void
     setTimeout(callback: () => void, ms: number): number
     clearTimeout(id: number): void
+    // whether the browser lets audio start right now, null when it can't tell
+    isAudioAllowed(): boolean | null
 }
 
 interface BrowserGlobals {
@@ -36,6 +38,12 @@ interface BrowserGlobals {
     reportError?: (error: unknown) => void
     setTimeout: (callback: () => void, ms?: number) => number
     clearTimeout: (id: number) => void
+    navigator?: {
+        // Firefox 112
+        getAutoplayPolicy?: (type: 'audiocontext') => string
+        // Chrome 72, Firefox 120, Safari 16.4
+        userActivation?: { readonly isActive: boolean }
+    }
 }
 
 function readStorage(globals: BrowserGlobals): VolumeStorage | null {
@@ -79,5 +87,14 @@ export function browserEnvironment(globalObject: typeof globalThis = globalThis)
         },
         setTimeout: (callback, ms) => globals.setTimeout(callback, ms),
         clearTimeout: (id) => globals.clearTimeout(id),
+        isAudioAllowed: () => {
+            const navigator = globals.navigator
+            const policy = navigator?.getAutoplayPolicy?.('audiocontext')
+            if (policy === 'allowed' || policy === 'disallowed') {
+                return policy === 'allowed'
+            }
+            // during a user interaction audio is always allowed
+            return navigator?.userActivation?.isActive === true ? true : null
+        },
     }
 }

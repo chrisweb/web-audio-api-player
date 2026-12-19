@@ -32,6 +32,29 @@ for (const browserName of browserNames()) {
                     assert.deepEqual(errors, [])
                 })
 
+                test(`play() waits for an audio output that needs a while to start [${mode}]`, async () => {
+                    const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
+                        // like Firefox opening a slow audio output: the context starts 1.5s after resume()
+                        window.AudioContext = class extends window.AudioContext {
+                            ready = false
+                            get state() { return this.ready ? super.state : 'suspended' }
+                            resume() {
+                                return sleep(1500).then(() => { this.ready = true; return super.resume() })
+                            }
+                        }
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
+                        const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(3), codec: 'wav' } } })
+                        const started = performance.now()
+                        const outcome = await p.play().then(() => 'resolved', (error) => error.code)
+                        return { outcome, waited: performance.now() - started, state: s.state }
+                    }, mode)
+                    assert.equal(r.outcome, 'resolved', JSON.stringify(r))
+                    assert.equal(r.state, PLAYING)
+                    assert.ok(r.waited >= 1400, JSON.stringify(r))
+                    assert.deepEqual(errors, [])
+                })
+
                 test(`a missing file rejects play() with load_failed [${mode}]`, async () => {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
                         const { createPlayer } = await import('/player.js')

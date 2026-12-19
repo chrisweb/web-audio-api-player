@@ -8,7 +8,8 @@ export interface AudioGraphOptions {
     gain: number
     // ms
     volumeTransitionTime: number
-    // ms: how long resume() waits for a suspended context to start
+    // ms: how long resume() waits for a suspended context to start, when the browser can't
+    // tell whether audio is allowed
     resumeTimeout: number
 }
 
@@ -24,6 +25,8 @@ export interface AudioGraph {
     unlock(): Promise<void>
     dispose(): Promise<void>
 }
+
+const notAllowed = (): PlayerError => new PlayerError('play_not_allowed', 'the browser keeps audio locked until a user interaction')
 
 export function createAudioGraph(environment: Environment, options: AudioGraphOptions): AudioGraph {
 
@@ -45,15 +48,25 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
         if (audioContext.state === 'running' || typeof audioContext.resume !== 'function') {
             return audioContext
         }
-        // without a user gesture Chrome and Firefox keep resume() pending until there is one,
-        // other browsers reject it: wait a moment, a context that didn't start is locked
-        let timer = 0
-        const timeout = new Promise<void>((resolve) => { timer = environment.setTimeout(resolve, options.resumeTimeout) })
-        await Promise.race([audioContext.resume().catch(() => {}), timeout])
-        environment.clearTimeout(timer)
+        const allowed = environment.isAudioAllowed()
+        if (allowed === false) {
+            throw notAllowed()
+        }
+        const resumed = audioContext.resume().catch(() => {})
+        if (allowed) {
+            // starting can take a while (opening the audio output), wait for it
+            await resumed
+        } else {
+            // without a user gesture Chrome and Firefox keep resume() pending until there is
+            // one, other browsers reject it: wait a moment, a context that didn't start is locked
+            let timer = 0
+            const timeout = new Promise<void>((resolve) => { timer = environment.setTimeout(resolve, options.resumeTimeout) })
+            await Promise.race([resumed, timeout])
+            environment.clearTimeout(timer)
+        }
         // (the type of state doesn't know that resume() changes it)
         if ((audioContext.state as AudioContextState) !== 'running') {
-            throw new PlayerError('play_not_allowed', 'the browser keeps audio locked until a user interaction')
+            throw notAllowed()
         }
         return audioContext
     }
