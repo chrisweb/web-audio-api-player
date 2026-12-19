@@ -1,6 +1,6 @@
 import { describe, test, before, after, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { MODES, BUILDS, browserNames, launch, runInPlayerPage, closePages, near } from './helpers/browser.js'
+import { MODES, BUILDS, browserNames, launch, runInPlayerPage, closePages, near, wavFile } from './helpers/browser.js'
 
 const PLAYING = 'sound_state_playing'
 const PAUSED = 'sound_state_paused'
@@ -112,6 +112,35 @@ for (const browserName of browserNames()) {
                         assert.equal(r.last?.[0], 100, JSON.stringify(r))
                         assert.equal(r.last?.[2], r.last?.[1], JSON.stringify(r))
                         assert.equal(r.loadingProgress, 100)
+                        assert.deepEqual(errors, [])
+                    })
+                }
+
+                if (mode !== 'player_mode_audio') {
+                    test(`a buffer mode loads over HTTP, the progress counts against Content-Length [${mode}]`, async () => {
+                        const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
+                            // fetch mode reads the body stream: count the reads to see that it did
+                            let reads = 0
+                            const read = ReadableStreamDefaultReader.prototype.read
+                            ReadableStreamDefaultReader.prototype.read = function (...args) {
+                                reads += 1
+                                return read.apply(this, args)
+                            }
+                            const { createPlayer } = await import('/player.js')
+                            const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
+                            const progress = []
+                            const s = p.addSoundToQueue({ soundAttributes: { source: { url: '/wav/2.wav', codec: 'wav' }, onLoading: (...args) => progress.push(args) } })
+                            await p.play()
+                            await waitPlaying(s)
+                            return { progress, reads, state: s.state }
+                        }, mode)
+                        const size = wavFile(2).length
+                        assert.equal(r.state, PLAYING)
+                        assert.deepEqual(r.progress[r.progress.length - 1], [100, size, size], JSON.stringify(r.progress))
+                        if (mode === 'player_mode_fetch') {
+                            // at least one chunk and the end
+                            assert.ok(r.reads >= 2, JSON.stringify(r))
+                        }
                         assert.deepEqual(errors, [])
                     })
                 }

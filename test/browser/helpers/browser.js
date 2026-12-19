@@ -123,6 +123,30 @@ export async function closePages() {
     await Promise.all(contexts.map((context) => context.close()))
 }
 
+// the tone makeWav() of the page helpers generates, as a file served over HTTP (/wav/<seconds>.wav):
+// blob URLs have no Content-Length, so only this exercises the loading progress of a real response
+export function wavFile(seconds, sampleRate = 22050) {
+    const samples = Math.floor(seconds * sampleRate)
+    const file = Buffer.alloc(44 + samples * 2)
+    file.write('RIFF', 0)
+    file.writeUInt32LE(36 + samples * 2, 4)
+    file.write('WAVE', 8)
+    file.write('fmt ', 12)
+    file.writeUInt32LE(16, 16)
+    file.writeUInt16LE(1, 20) // PCM
+    file.writeUInt16LE(1, 22) // mono
+    file.writeUInt32LE(sampleRate, 24)
+    file.writeUInt32LE(sampleRate * 2, 28)
+    file.writeUInt16LE(2, 32)
+    file.writeUInt16LE(16, 34)
+    file.write('data', 36)
+    file.writeUInt32LE(samples * 2, 40)
+    for (let i = 0; i < samples; i++) {
+        file.writeInt16LE(Math.round(Math.sin(i / 10) * 8000), 44 + i * 2)
+    }
+    return file
+}
+
 // the result of a page script started by runOnPageLoad()
 const RESULT_PREFIX = 'page script result: '
 
@@ -161,6 +185,10 @@ export async function openPlayerPage(browser, build, onLoad = null) {
         const url = new URL(route.request().url())
         if (url.pathname === '/player.js') {
             return route.fulfill({ path: path.join(DIST_DIRECTORY, build), contentType: 'text/javascript' })
+        }
+        const wav = /^\/wav\/(\d+(?:\.\d+)?)\.wav$/.exec(url.pathname)
+        if (wav !== null) {
+            return route.fulfill({ body: wavFile(Number(wav[1])), contentType: 'audio/wav' })
         }
         // a missing file
         if (url.pathname.startsWith('/404/')) {

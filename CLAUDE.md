@@ -12,7 +12,7 @@ UI-agnostic audio player library for the browser (TypeScript, ESM, no runtime de
 - `npm run typecheck`: type check of the sources and all tests, including `test/types/consumer.ts` against the built `dist/index.d.ts` (build first), then of `src/` alone with the build settings (ES2017 built-ins)
 - `npm test`: build, `check-build`, type check, unit tests with the coverage gate, browser tests
 - `npm run check-build`: `es-check` verifies that `dist/` is ES2017 syntax
-- `npm run support`: the browser support decisions against the caniuse data (see Browser support), exits 1 when one no longer holds
+- `npm run support`: the browser support decisions against the caniuse data, and the browser APIs the code uses against MDN browser-compat-data (see Browser support), exits 1 when something no longer holds
 - `npm run test-unit`: the unit tests only; `npm run test-coverage`: the same with c8, fails below 100% lines, branches and functions of `src/`
 - `npm run test-browser`: the browser tests only, against the current `dist/` (run `npm run build` first after a source change)
 - `npm run example-install` (once), then `npm run test-example`: builds the library and the simple player example, tests the example's UI
@@ -70,9 +70,11 @@ Audio graph: `source node → the sound's gain node (its gain attribute) → mas
 
 - **`PLAYER_MODE_AUDIO`** (default, `modes/audio-element.ts`): streams through an `<audio>` element wrapped in a `MediaElementAudioSourceNode`. One element and one source node are shared by every sound (`preloads: false`), so the next sound can't be preloaded while another plays: `loadSound()` of another sound stops the current one (with `onStopped`). The element keeps loading after `canplaythrough`, so `onLoading` reports until the whole file is there. This is deliberate: on iOS the element must be created and unlocked during a user interaction, then reused. Don't move to one element per sound without solving that. Switching sounds disconnects the source node from the previous sound's gain node only. A pause, a stop or another load can interrupt a pending `audioElement.play()`: Chrome rejects it with an `AbortError`, Firefox may still resolve it, either way `start()` resolves `false`. `NotAllowedError` becomes `play_not_allowed`, other errors `load_failed`.
 - **`PLAYER_MODE_AJAX`** (`modes/buffer.ts`, downloads through `modes/xhr-loader.ts`): downloads and decodes the whole file once, then plays it through `AudioBufferSourceNode`s. They are single use: every start, seek or resume creates a new one. Their `onended` also fires when the mode stops them, and can arrive after the next node started, so only the event of the current node counts as the end. The position is the start offset plus the context time since. A seek starts the new node after an await, so until then the mode still reports the old position: the player uses the seek target while a sound is seeking.
-- **`PLAYER_MODE_FETCH`** (`modes/buffer.ts`, downloads through `modes/fetch-loader.ts`): ajax mode with `fetch`. `crossOrigin` becomes the request's `credentials` (`'use-credentials'` → `'include'`, else `'same-origin'`). The progress comes from reading `response.body` (a `getReader()` loop, not `for await`: Safari can't iterate streams) against `Content-Length`, at most 100% (a compressed transfer counts more bytes). Without a body stream or a usable length the file arrives through `arrayBuffer()`. An abort cancels the reader too (some browsers keep a started body going).
+- **`PLAYER_MODE_FETCH`** (`modes/buffer.ts`, downloads through `modes/fetch-loader.ts`): ajax mode with `fetch`. `crossOrigin` becomes the request's `credentials` (`'use-credentials'` → `'include'`, else `'same-origin'`). The progress comes from reading `response.body` (a `getReader()` loop, not `for await`: Safari can't iterate streams) against `Content-Length`, at most 100% (a compressed transfer counts more bytes, `loaded` can then exceed `total`). Without a usable `Content-Length` (or with a `null` body) the file arrives through `arrayBuffer()`. An abort cancels the reader too (some browsers keep a started body going).
 
-Both buffer loaders report 100% once when a load completes below it (Firefox fires no XHR progress events for fast loads), so `onLoading` always ends at 100%.
+The XHR loader and the `arrayBuffer()` path report 100% once at the end when the last report was below it (Firefox fires no XHR progress events for fast loads). The stream path reports what it counted: a body that ends before `Content-Length` stays below 100%.
+
+Both buffer modes decode through the callbacks of `decodeAudioData` (and its promise where there is one): the promise only exists since Safari 14.1, the `webkitAudioContext` browsers need the callbacks.
 
 ### Playback flow
 
@@ -87,13 +89,14 @@ Both buffer loaders report 100% once when a load completes below it (Firefox fir
 
 ## Browser support
 
-The rule (maintainer): a fallback stays as long as the browsers that need it have more than 0.05% global usage share (caniuse data). `.browserslistrc` lists the oldest supported versions, with the shares that decided them in its comments. Three checks keep the code inside it:
+The rule (maintainer): a fallback stays as long as the browsers that need it have more than 0.05% global usage share (caniuse data). `.browserslistrc` lists the oldest supported versions, with the shares that decided them in its comments. Four checks keep the code inside it:
 
-- `tsconfig.build.json`: `target` and `lib` ES2017 plus `Promise.prototype.finally`, so `src/` can't use newer built-ins (`npm run typecheck` runs it)
+- `tsconfig.build.json`: `target` and `lib` ES2017 plus `Promise.prototype.finally`, so `src/` can't use newer JavaScript built-ins (`npm run typecheck` runs it). Its `dom` lib is the newest, it doesn't limit browser APIs.
 - `npm run check-build` (`es-check`): `dist/` is ES2017 syntax
-- `eslint-plugin-compat` on `src/`: browser APIs the listed browsers lack. Only `environment.ts` touches browser APIs, through the `globals` object it gets passed, which the rule can't see: there, a browser API missing in a listed browser is typed optional and gets a tested fallback.
+- `eslint-plugin-compat` on `src/`: browser globals the listed browsers lack (`BroadcastChannel`, `reportError`, `navigator.userActivation`). It can't see methods and properties of objects (`context.decodeAudioData`, `response.body`, a reader, `signal.reason`), nor what `environment.ts` reaches through the `globals` object it gets passed.
+- `npm run support`: checks the browser APIs the code uses (`USED_APIS` in `scripts/support-report.mjs`, MDN browser-compat-data keys) against the oldest version of each listed browser. A browser API the code starts to use gets its key there; an API with a tested fallback (`reportError`, `getAutoplayPolicy`, `userActivation`, `AbortSignal.reason`) doesn't.
 
-The fallbacks today: the prefixed `webkitAudioContext` (`environment.ts`) and the `cause` of `PlayerError`, which it sets itself (browsers before Safari 15 and Chrome 93 drop `Error`'s `cause` option). Required, no fallback: `globalThis`, `AbortController`, `Promise.prototype.finally`, `fetch`, response body streams. `npm run support` (`scripts/support-report.mjs`) recomputes these decisions from `caniuse-lite`; CI runs it, so a `caniuse-lite` bump that flips a decision fails. `globalThis` and the `cause` option aren't in the caniuse data: the script lists them for a check by hand (MDN browser-compat-data).
+The fallbacks today: the prefixed `webkitAudioContext` (`environment.ts`), `decodeAudioData` through its callbacks (`modes/buffer.ts`, same browsers) and the `cause` of `PlayerError`, which it sets itself (browsers before Safari 15 and Chrome 93 drop `Error`'s `cause` option). Required, no fallback: `globalThis`, `AbortController`, `Promise.prototype.finally`, `fetch`, response body streams. `npm run support` (`scripts/support-report.mjs`) recomputes these decisions from `caniuse-lite`; CI runs it, so a `caniuse-lite` bump that flips a decision fails. `globalThis` and the `cause` option aren't in the caniuse data: the script lists them for a check by hand (MDN browser-compat-data).
 
 ## Releases
 

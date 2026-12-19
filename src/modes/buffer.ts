@@ -27,6 +27,15 @@ function withSoundId(error: unknown, sound: SoundRecord): unknown {
     return error
 }
 
+// decodeAudioData returns a promise only since Safari 14.1 (iOS 14.5), the browsers with only
+// webkitAudioContext (environment.ts) need its callbacks; newer ones may also settle the promise
+function decode(context: BaseAudioContext, data: ArrayBuffer): Promise<AudioBuffer> {
+    return new Promise<AudioBuffer>((resolve, reject) => {
+        const returned: Promise<AudioBuffer> | undefined = context.decodeAudioData(data, resolve, reject)
+        returned?.then(resolve, reject)
+    })
+}
+
 // PLAYER_MODE_AJAX (and fetch): the whole file gets loaded and decoded,
 // it plays through an AudioBufferSourceNode
 export function createBufferMode(graph: AudioGraph, load: Loader): PlaybackMode {
@@ -136,7 +145,7 @@ export function createBufferMode(graph: AudioGraph, load: Loader): PlaybackMode 
             let audioBuffer: AudioBuffer
             try {
                 // decoding detaches the array buffer, decode a copy to keep it for later
-                audioBuffer = await context.decodeAudioData(arrayBuffer.slice(0))
+                audioBuffer = await decode(context, arrayBuffer.slice(0))
             } catch (error) {
                 throw new PlayerError('decode_failed', `sound "${String(sound.id)}" could not be decoded`, { soundId: sound.id, cause: error })
             }

@@ -22,7 +22,7 @@ describe('simple player example', () => {
         }
     })
 
-    for (const mode of ['audio', 'ajax']) {
+    for (const mode of ['audio', 'ajax', 'fetch']) {
         describe(`${mode} mode`, () => {
             let context
             let page
@@ -84,14 +84,14 @@ describe('simple player example', () => {
                         musicResponses.push(`${response.status()} ${decodeURIComponent(response.url().split('/music/')[1])}`)
                     }
                 })
-                if (mode === 'ajax') {
+                if (mode !== 'audio') {
                     // the example is written for audio mode, switch it without touching the repository
                     await page.route(`${server.url}/client/bootstrap.js`, async (route) => {
                         const response = await route.fetch()
                         const body = await response.text()
-                        const switched = body.replace('loadPlayerMode: PLAYER_MODE_AUDIO', "loadPlayerMode: 'player_mode_ajax'")
+                        const switched = body.replace('loadPlayerMode: PLAYER_MODE_AUDIO', `loadPlayerMode: 'player_mode_${mode}'`)
                         if (switched === body) {
-                            switchError = 'could not switch the example to ajax mode: "loadPlayerMode: PLAYER_MODE_AUDIO" not found in client/bootstrap.js'
+                            switchError = `could not switch the example to ${mode} mode: "loadPlayerMode: PLAYER_MODE_AUDIO" not found in client/bootstrap.js`
                         }
                         await route.fulfill({ response, body: switched })
                     })

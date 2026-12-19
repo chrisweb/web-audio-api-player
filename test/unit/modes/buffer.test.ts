@@ -232,3 +232,23 @@ test('pause, seek, stop and release of a sound the mode never started change not
     assert.equal(t.sources.length, 0)
     await t.restore()
 })
+
+test('decoding works with a context that only has the callbacks (Safari before 14.1, the webkitAudioContext browsers)', async () => {
+    const t = await setup()
+    const decoded = t.context.createBuffer(1, 44100, 44100)
+    t.context.decodeAudioData = ((_data: ArrayBuffer, success?: (buffer: AudioBuffer) => void) => {
+        setTimeout(() => success?.(decoded), 0)
+        return undefined
+    }) as unknown as typeof t.context.decodeAudioData
+    const sound = t.sound({ arrayBuffer: new ArrayBuffer(8) })
+    await t.mode.load(sound, signal(), () => {})
+    assert.equal(sound.audioBuffer, decoded)
+    assert.equal(sound.duration, 1)
+    // a failed decode calls the error callback, old Safari without an error object
+    t.context.decodeAudioData = ((_data: ArrayBuffer, _success?: unknown, failure?: (error: unknown) => void) => {
+        setTimeout(() => failure?.(null), 0)
+        return undefined
+    }) as unknown as typeof t.context.decodeAudioData
+    await assert.rejects(t.mode.load(t.sound({ arrayBuffer: new ArrayBuffer(8) }), signal(), () => {}), { name: 'PlayerError', code: 'decode_failed', soundId: 's' })
+    await t.restore()
+})
