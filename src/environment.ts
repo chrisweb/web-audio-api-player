@@ -16,6 +16,9 @@ export interface Environment {
     requestAnimationFrame(callback: FrameRequestCallback): number
     cancelAnimationFrame(id: number): void
     readonly XMLHttpRequest: typeof XMLHttpRequest
+    // shows an error in the console as uncaught, without stopping the caller
+    // (exceptions of the app's callbacks, errors nobody awaits without onError)
+    reportError(error: unknown): void
 }
 
 interface BrowserGlobals {
@@ -27,6 +30,9 @@ interface BrowserGlobals {
     requestAnimationFrame: typeof requestAnimationFrame
     cancelAnimationFrame: typeof cancelAnimationFrame
     XMLHttpRequest: typeof XMLHttpRequest
+    // since 2021 (Chrome 95, Firefox 93, Safari 15.4)
+    reportError?: (error: unknown) => void
+    setTimeout: typeof setTimeout
 }
 
 function readStorage(globals: BrowserGlobals): VolumeStorage | null {
@@ -61,5 +67,12 @@ export function browserEnvironment(globalObject: typeof globalThis = globalThis)
         requestAnimationFrame: (callback) => globals.requestAnimationFrame(callback),
         cancelAnimationFrame: (id) => globals.cancelAnimationFrame(id),
         XMLHttpRequest: globals.XMLHttpRequest,
+        reportError: (error) => {
+            if (typeof globals.reportError === 'function') {
+                globals.reportError(error)
+            } else {
+                globals.setTimeout(() => { throw error })
+            }
+        },
     }
 }

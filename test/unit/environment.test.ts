@@ -64,6 +64,20 @@ test('storage, document, audio elements, animation frames and XMLHttpRequest com
     await browser.restore()
 })
 
+test('reportError uses the browser one, else rethrows the error from a timer', async () => {
+    const browser = installBrowser()
+    const reported: unknown[] = []
+    const withReportError = { ...browser.window, document: browser.window.document, reportError: (error: unknown) => reported.push(error) }
+    const error = new Error('app bug')
+    browserEnvironment(withReportError as unknown as typeof globalThis).reportError(error)
+    assert.deepEqual(reported, [error])
+    let timer: (() => void) | null = null
+    const withoutReportError = { ...browser.window, document: browser.window.document, reportError: undefined, setTimeout: (callback: () => void) => { timer = callback } }
+    browserEnvironment(withoutReportError as unknown as typeof globalThis).reportError(error)
+    assert.throws(() => (timer as unknown as () => void)(), error)
+    await browser.restore()
+})
+
 test('a localStorage that throws on access gives no storage', async () => {
     const browser = installBrowser()
     Object.defineProperty(browser.window, 'localStorage', { get: () => { throw new Error('SecurityError') } })
