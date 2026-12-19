@@ -197,3 +197,38 @@ test('dispose stops what plays', async () => {
     assert.equal(t.mode.getPosition(sound), 0)
     await t.restore()
 })
+
+test('release() stops the sound and forgets it: its gain node gets disconnected, a new start builds new nodes', async () => {
+    const t = await setup()
+    const gains: GainNode[] = []
+    const createGain = t.context.createGain.bind(t.context)
+    t.context.createGain = () => { const gain = createGain(); gains.push(gain); return gain }
+    const sound = t.sound()
+    await t.mode.load(sound, signal(), () => {})
+    let endings = 0
+    await t.mode.start(sound, 0, () => { endings += 1 })
+    const soundGain = gains[gains.length - 1] as GainNode
+    let disconnected = 0
+    soundGain.disconnect = (() => { disconnected += 1 }) as typeof soundGain.disconnect
+    t.mode.release(sound)
+    ended(t.sources[0])
+    assert.equal(endings, 0)
+    assert.equal(disconnected, 1)
+    const count = gains.length
+    await t.mode.start(sound, 0, () => {})
+    assert.equal(gains.length, count + 1)
+    await t.restore()
+})
+
+test('pause, seek, stop and release of a sound the mode never started change nothing', async () => {
+    const t = await setup()
+    const sound = t.sound()
+    sound.position = 4
+    assert.equal(t.mode.pause(sound), 4)
+    await t.mode.seek(sound, 2)
+    t.mode.stop(sound)
+    t.mode.release(sound)
+    assert.equal(t.mode.getPosition(sound), 4)
+    assert.equal(t.sources.length, 0)
+    await t.restore()
+})

@@ -31,6 +31,9 @@ export function createAudioElementMode(graph: AudioGraph, environment: Pick<Envi
     // changes with every start, pause and stop: a start that awaited while
     // another call happened doesn't count as playing
     let generation = 0
+    // the element keeps loading after canplaythrough: the progress of the last loaded sound
+    // gets reported until its whole file is there, another sound loads or it gets released
+    let progressWatch: { sound: SoundRecord, stop: () => void } | null = null
 
     const getElement = (): HTMLAudioElement => {
         if (element === null) {
@@ -70,7 +73,20 @@ export function createAudioElementMode(graph: AudioGraph, environment: Pick<Envi
         }
     }
 
+    const stopProgressWatch = (): void => {
+        progressWatch?.stop()
+        progressWatch = null
+    }
+
+    const stop = (sound: SoundRecord): void => {
+        halt(sound)
+        if (connectedGain !== null && connectedGain === gains.get(sound)) {
+            disconnectSource()
+        }
+    }
+
     return {
+        preloads: false,
         isLoaded: (sound) => loadedSound === sound,
         load: (sound, signal, onProgress) => new Promise<void>((resolve, reject) => {
             throwIfAborted(signal)
@@ -81,10 +97,14 @@ export function createAudioElementMode(graph: AudioGraph, environment: Pick<Envi
             const audioElement = getElement()
             sound.audioElement = audioElement
             loadedSound = null
+            stopProgressWatch()
+            const removeProgressListener = (): void => {
+                audioElement.removeEventListener('progress', onProgressEvent)
+            }
+            progressWatch = { sound, stop: removeProgressListener }
             const cleanup = (): void => {
                 audioElement.removeEventListener('canplaythrough', onReady)
                 audioElement.removeEventListener('error', onError)
-                audioElement.removeEventListener('progress', onProgressEvent)
                 signal.removeEventListener('abort', onAbort)
             }
             function onReady(): void {
@@ -97,10 +117,12 @@ export function createAudioElementMode(graph: AudioGraph, environment: Pick<Envi
             }
             function onError(): void {
                 cleanup()
+                stopProgressWatch()
                 reject(new PlayerError('load_failed', `loading ${url} failed`, { soundId: sound.id, cause: audioElement.error }))
             }
             function onAbort(): void {
                 cleanup()
+                stopProgressWatch()
                 reject(abortReason(signal))
             }
             function onProgressEvent(): void {
@@ -111,6 +133,9 @@ export function createAudioElementMode(graph: AudioGraph, environment: Pick<Envi
                     const percent = Math.round((loaded / duration) * 100)
                     sound.loadingProgress = percent
                     onProgress(percent, duration, loaded)
+                    if (percent >= 100) {
+                        stopProgressWatch()
+                    }
                 }
             }
             audioElement.addEventListener('canplaythrough', onReady)
@@ -181,10 +206,16 @@ export function createAudioElementMode(graph: AudioGraph, environment: Pick<Envi
                 element.currentTime = position
             }
         },
-        stop: (sound) => {
-            halt(sound)
-            if (connectedGain !== null && connectedGain === gains.get(sound)) {
-                disconnectSource()
+        stop,
+        release: (sound) => {
+            stop(sound)
+            gains.get(sound)?.disconnect()
+            gains.delete(sound)
+            if (progressWatch?.sound === sound) {
+                stopProgressWatch()
+            }
+            if (loadedSound === sound) {
+                loadedSound = null
             }
         },
         getPosition,
@@ -202,6 +233,7 @@ export function createAudioElementMode(graph: AudioGraph, environment: Pick<Envi
         },
         dispose: () => {
             generation += 1
+            stopProgressWatch()
             if (element !== null) {
                 element.pause()
                 element.remove()

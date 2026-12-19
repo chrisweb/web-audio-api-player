@@ -87,15 +87,17 @@ function createAudioGraph(environment, options) {
     let context = options.audioContext ?? null;
     let masterGain = null;
     let gain = options.gain;
-    const getContext = async () => {
+    const contextNow = () => {
         if (context === null || context.state === 'closed') {
             context = environment.createAudioContext();
             masterGain = null;
         }
         return context;
     };
+    const getContext = async () => contextNow();
+    // synchronous up to the resume() call: Safari only allows it during the user interaction
     const resume = async () => {
-        const audioContext = await getContext();
+        const audioContext = contextNow();
         // browsers without resume() run their context right away
         if (audioContext.state === 'running' || typeof audioContext.resume !== 'function') {
             return audioContext;
@@ -509,6 +511,9 @@ function createAudioElementMode(graph, environment, options) {
     // changes with every start, pause and stop: a start that awaited while
     // another call happened doesn't count as playing
     let generation = 0;
+    // the element keeps loading after canplaythrough: the progress of the last loaded sound
+    // gets reported until its whole file is there, another sound loads or it gets released
+    let progressWatch = null;
     const getElement = () => {
         if (element === null) {
             element = environment.createAudioElement();
@@ -543,7 +548,18 @@ function createAudioElementMode(graph, environment, options) {
             playingSound = null;
         }
     };
+    const stopProgressWatch = () => {
+        progressWatch?.stop();
+        progressWatch = null;
+    };
+    const stop = (sound) => {
+        halt(sound);
+        if (connectedGain !== null && connectedGain === gains.get(sound)) {
+            disconnectSource();
+        }
+    };
     return {
+        preloads: false,
         isLoaded: (sound) => loadedSound === sound,
         load: (sound, signal, onProgress) => new Promise((resolve, reject) => {
             throwIfAborted(signal);
@@ -554,10 +570,14 @@ function createAudioElementMode(graph, environment, options) {
             const audioElement = getElement();
             sound.audioElement = audioElement;
             loadedSound = null;
+            stopProgressWatch();
+            const removeProgressListener = () => {
+                audioElement.removeEventListener('progress', onProgressEvent);
+            };
+            progressWatch = { sound, stop: removeProgressListener };
             const cleanup = () => {
                 audioElement.removeEventListener('canplaythrough', onReady);
                 audioElement.removeEventListener('error', onError);
-                audioElement.removeEventListener('progress', onProgressEvent);
                 signal.removeEventListener('abort', onAbort);
             };
             function onReady() {
@@ -570,10 +590,12 @@ function createAudioElementMode(graph, environment, options) {
             }
             function onError() {
                 cleanup();
+                stopProgressWatch();
                 reject(new PlayerError('load_failed', `loading ${url} failed`, { soundId: sound.id, cause: audioElement.error }));
             }
             function onAbort() {
                 cleanup();
+                stopProgressWatch();
                 reject(abortReason(signal));
             }
             function onProgressEvent() {
@@ -584,6 +606,9 @@ function createAudioElementMode(graph, environment, options) {
                     const percent = Math.round((loaded / duration) * 100);
                     sound.loadingProgress = percent;
                     onProgress(percent, duration, loaded);
+                    if (percent >= 100) {
+                        stopProgressWatch();
+                    }
                 }
             }
             audioElement.addEventListener('canplaythrough', onReady);
@@ -655,10 +680,16 @@ function createAudioElementMode(graph, environment, options) {
                 element.currentTime = position;
             }
         },
-        stop: (sound) => {
-            halt(sound);
-            if (connectedGain !== null && connectedGain === gains.get(sound)) {
-                disconnectSource();
+        stop,
+        release: (sound) => {
+            stop(sound);
+            gains.get(sound)?.disconnect();
+            gains.delete(sound);
+            if (progressWatch?.sound === sound) {
+                stopProgressWatch();
+            }
+            if (loadedSound === sound) {
+                loadedSound = null;
             }
         },
         getPosition,
@@ -676,6 +707,7 @@ function createAudioElementMode(graph, environment, options) {
         },
         dispose: () => {
             generation += 1;
+            stopProgressWatch();
             if (element !== null) {
                 element.pause();
                 element.remove();
@@ -764,7 +796,21 @@ function createBufferMode(graph, load) {
         source.start(0, position);
         return true;
     };
+    // a sound the mode never started has nothing to stop (no handle)
+    const stop = (sound) => {
+        const handle = handles.get(sound);
+        if (handle !== undefined) {
+            handle.generation += 1;
+            stopSource(handle);
+        }
+    };
+    const release = (sound) => {
+        stop(sound);
+        handles.get(sound)?.gain?.disconnect();
+        handles.delete(sound);
+    };
     return {
+        preloads: true,
         isLoaded: (sound) => sound.audioBuffer !== null,
         load: async (sound, signal, onProgress) => {
             if (sound.audioBuffer !== null) {
@@ -803,24 +849,19 @@ function createBufferMode(graph, load) {
         start,
         pause: (sound) => {
             const position = getPosition(sound);
-            const handle = handleOf(sound);
-            handle.generation += 1;
-            stopSource(handle);
+            stop(sound);
             return position;
         },
         seek: async (sound, position) => {
-            const handle = handleOf(sound);
+            const handle = handles.get(sound);
             // a new source node at the new position (they can't change their position)
-            if (handle.source !== null) {
+            if (handle?.source) {
                 // a playing source means a start set onEnded
                 await start(sound, position, handle.onEnded);
             }
         },
-        stop: (sound) => {
-            const handle = handleOf(sound);
-            handle.generation += 1;
-            stopSource(handle);
-        },
+        stop,
+        release,
         getPosition,
         applySettings: (sound) => {
             const handle = handles.get(sound);
@@ -832,12 +873,9 @@ function createBufferMode(graph, load) {
             }
         },
         dispose: () => {
-            for (const handle of handles.values()) {
-                handle.generation += 1;
-                stopSource(handle);
-                handle.gain?.disconnect();
+            for (const sound of [...handles.keys()]) {
+                release(sound);
             }
-            handles.clear();
         },
     };
 }
@@ -954,6 +992,8 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
     let operation = 0;
     let disconnected = false;
     let stopProgress = null;
+    // the sound the onPlaying loop reports
+    let progressRecord = null;
     let detachVisibility = null;
     let pausedByVisibility = false;
     let mutedByVisibility = false;
@@ -1018,9 +1058,11 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
     const endProgress = () => {
         stopProgress?.();
         stopProgress = null;
+        progressRecord = null;
     };
     const beginProgress = (record) => {
         endProgress();
+        progressRecord = record;
         stopProgress = startProgressLoop(environment, options.playingProgressIntervalTime, () => {
             if (record.state !== SOUND_STATE_PLAYING) {
                 return;
@@ -1038,7 +1080,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         loadControllers.get(record)?.abort();
         loadControllers.delete(record);
         mode.stop(record);
-        if (currentRecord() === record) {
+        if (progressRecord === record) {
             endProgress();
         }
         transition(record, 'stop');
@@ -1109,6 +1151,15 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
             }
         }
     };
+    // halts a sound, onStopped if it was playing, paused or seeking
+    const stopRecord = (record) => {
+        const wasActive = isActive(record);
+        const position = getCurrentTime(record);
+        haltRecord(record);
+        if (wasActive) {
+            safely(() => record.callbacks.onStopped?.(position));
+        }
+    };
     const onSoundEnded = (record) => {
         if (disconnected || record.state !== SOUND_STATE_PLAYING) {
             return;
@@ -1145,6 +1196,10 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         }
         const record = resolved.item;
         const view = viewOf(record);
+        // starts the audio context while the user interaction that called play() is still in
+        // progress (Safari allows it only then), the sound loads meanwhile
+        const resuming = graph.resume();
+        resuming.catch(() => { });
         const previous = currentRecord();
         setCurrentIndex(resolved.index);
         if (previous !== null && previous !== record) {
@@ -1168,7 +1223,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         }
         // the audio context runs before anything starts (rejects with play_not_allowed while
         // the browser keeps audio locked)
-        await graph.resume();
+        await resuming;
         if (generation !== operation) {
             return view;
         }
@@ -1227,12 +1282,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
             return null;
         }
         operation += 1;
-        const wasActive = isActive(record);
-        const position = getCurrentTime(record);
-        haltRecord(record);
-        if (wasActive) {
-            safely(() => record.callbacks.onStopped?.(position));
-        }
+        stopRecord(record);
         await graph.freeze();
         return viewOf(record);
     }
@@ -1283,17 +1333,26 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
             }
         }
     };
+    // undoes what onHidden did, also when the hidden action changed in between
     const onVisible = () => {
-        if (options.visibilityHiddenAction === VISIBILITY_HIDDEN_ACTION_PAUSE) {
-            if (pausedByVisibility) {
-                pausedByVisibility = false;
-                play().catch(reportError);
-            }
+        if (pausedByVisibility) {
+            pausedByVisibility = false;
+            play().catch(reportError);
         }
-        else if (mutedByVisibility) {
+        if (mutedByVisibility) {
             mutedByVisibility = false;
             unMute().catch(reportError);
         }
+    };
+    // what the app does while the page is hidden wins over the automatic resume
+    const byApp = (action, flag) => (...args) => {
+        if (flag === 'paused') {
+            pausedByVisibility = false;
+        }
+        else {
+            mutedByVisibility = false;
+        }
+        return action(...args);
     };
     function setVisibilityWatch(visibilityWatch) {
         ensureConnected();
@@ -1350,25 +1409,45 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         const previous = currentRecord();
         // without stopOnReset a sound that plays keeps playing, as the only sound of the queue
         const keep = !options.stopOnReset && previous !== null && (previous.state === SOUND_STATE_PLAYING || previous.state === SOUND_STATE_SEEKING) ? previous : null;
-        if (options.stopOnReset && previous !== null) {
-            await stop();
-        }
-        for (const record of queue.items) {
-            if (record !== keep) {
-                haltRecord(record);
-                const view = viewOf(record);
-                views.delete(record);
-                records.delete(view);
-            }
-        }
+        const removed = queue.items.filter((record) => record !== keep);
+        // the new queue right away: sounds added after this call belong to it
         queue = keep === null ? createQueue() : { items: [keep], currentIndex: 0 };
+        if (options.stopOnReset && previous !== null) {
+            operation += 1;
+            stopRecord(previous);
+        }
+        for (const record of removed) {
+            haltRecord(record);
+            mode.release(record);
+            const view = viewOf(record);
+            views.delete(record);
+            records.delete(view);
+        }
         emitQueueChange();
         emitCurrentSoundChange(currentRecord(), previous);
+        if (options.stopOnReset && previous !== null) {
+            await graph.freeze();
+        }
     }
     async function loadSound(sound, afterLoadingAction) {
         ensureConnected();
         const record = findRecord(sound);
-        await loadIfNeeded(record);
+        const current = currentRecord();
+        if (!mode.preloads && current !== null && current !== record) {
+            // one shared audio element: loading another sound takes it from the current sound
+            operation += 1;
+            stopRecord(current);
+        }
+        try {
+            await loadIfNeeded(record);
+        }
+        catch (error) {
+            // a newer action took over
+            if (isAbortError(error)) {
+                return viewOf(record);
+            }
+            throw error;
+        }
         if (afterLoadingAction === AFTER_LOADING_PLAY) {
             await play({ whichSound: record.id });
         }
@@ -1389,13 +1468,13 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         setVisibilityWatch(true);
     }
     return {
-        play,
-        pause,
-        stop,
-        next: () => play({ whichSound: 'next' }),
-        previous: () => play({ whichSound: 'previous' }),
-        first: () => play({ whichSound: 'first' }),
-        last: () => play({ whichSound: 'last' }),
+        play: byApp(play, 'paused'),
+        pause: byApp(pause, 'paused'),
+        stop: byApp(stop, 'paused'),
+        next: byApp(() => play({ whichSound: 'next' }), 'paused'),
+        previous: byApp(() => play({ whichSound: 'previous' }), 'paused'),
+        first: byApp(() => play({ whichSound: 'first' }), 'paused'),
+        last: byApp(() => play({ whichSound: 'last' }), 'paused'),
         setPosition: async (percent) => {
             ensureConnected();
             if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
@@ -1407,7 +1486,16 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
             }
             if (record.duration === null) {
                 // the duration comes with the loaded sound
-                await loadIfNeeded(record);
+                try {
+                    await loadIfNeeded(record);
+                }
+                catch (error) {
+                    // a newer action took over
+                    if (isAbortError(error)) {
+                        return;
+                    }
+                    throw error;
+                }
             }
             await seekRecord(record, (record.duration ?? 0) * percent / 100);
         },
@@ -1432,8 +1520,8 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         },
         setVolume,
         getVolume: () => volume,
-        mute,
-        unMute,
+        mute: byApp(mute, 'muted'),
+        unMute: byApp(unMute, 'muted'),
         isMuted: () => muted,
         setLoopQueue: (loopQueue) => {
             ensureConnected();

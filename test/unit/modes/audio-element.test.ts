@@ -28,7 +28,14 @@ async function setup(modeOptions: { addAudioElementsToDom?: boolean, crossOrigin
     const gainName = (node: AudioNode) => gainNames.get(node) ?? 'unknown'
     const createGain = context.createGain.bind(context)
     let gainCount = 0
-    context.createGain = () => { const gain = createGain(); gainNames.set(gain, `gain${gainCount++}`); return gain }
+    context.createGain = () => {
+        const gain = createGain()
+        const name = `gain${gainCount++}`
+        gainNames.set(gain, name)
+        const disconnect = gain.disconnect.bind(gain)
+        gain.disconnect = ((...args: []) => { connections.push(`${name} disconnected`); disconnect(...args) }) as typeof gain.disconnect
+        return gain
+    }
     let element: HTMLAudioElement | null = null
     let playBehaviour: PlayBehaviour = () => Promise.resolve()
     let duration = Number.NaN
@@ -267,5 +274,57 @@ test('the element goes into the document when asked, unlock creates it, dispose 
 test('dispose without an element does nothing', async () => {
     const t = await setup()
     t.mode.dispose()
+    await t.restore()
+})
+
+test('the loading progress goes on after canplaythrough until the whole file is there', async () => {
+    const t = await setup()
+    const sound = t.sound('a')
+    const progress: number[][] = []
+    const loading = t.mode.load(sound, signal(), (...args) => progress.push(args))
+    t.setDuration(10)
+    t.setBuffered([[0, 4]])
+    t.fire('progress')
+    t.fire('canplaythrough')
+    await loading
+    t.setBuffered([[0, 10]])
+    t.fire('progress')
+    t.fire('progress')
+    assert.deepEqual(progress, [[40, 10, 4], [100, 10, 10]])
+    assert.equal(sound.loadingProgress, 100)
+    await t.restore()
+})
+
+test('the progress of a sound stops when another sound loads into the element', async () => {
+    const t = await setup()
+    const first = t.sound('a')
+    const progress: number[][] = []
+    const loading = t.mode.load(first, signal(), (...args) => progress.push(args))
+    t.setDuration(10)
+    t.setBuffered([[0, 4]])
+    t.fire('canplaythrough')
+    await loading
+    void t.mode.load(t.sound('b'), signal(), () => {})
+    t.fire('progress')
+    assert.deepEqual(progress, [])
+    await t.restore()
+})
+
+test('release() stops a sound, disconnects and forgets its gain node, and the element lets it go', async () => {
+    const t = await setup()
+    const sound = await loaded(t, 'a')
+    let endings = 0
+    await t.mode.start(sound, 0, () => { endings += 1 })
+    t.mode.release(sound)
+    t.fire('ended')
+    assert.equal(endings, 0)
+    assert.equal(t.mode.isLoaded(sound), false)
+    assert.deepEqual(t.connections, ['connect gain1', 'disconnect gain1', 'gain1 disconnected'])
+    // a sound the mode doesn't know
+    t.mode.release(t.sound('b'))
+    // the same sound again: a new gain node
+    const again = await loaded(t, 'a')
+    await t.mode.start(again, 0, () => {})
+    assert.equal(t.connections[t.connections.length - 1], 'connect gain2')
     await t.restore()
 })

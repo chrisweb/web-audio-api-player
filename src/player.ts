@@ -146,6 +146,8 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
     let operation = 0
     let disconnected = false
     let stopProgress: (() => void) | null = null
+    // the sound the onPlaying loop reports
+    let progressRecord: SoundRecord | null = null
     let detachVisibility: (() => void) | null = null
     let pausedByVisibility = false
     let mutedByVisibility = false
@@ -222,10 +224,12 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
     const endProgress = (): void => {
         stopProgress?.()
         stopProgress = null
+        progressRecord = null
     }
 
     const beginProgress = (record: SoundRecord): void => {
         endProgress()
+        progressRecord = record
         stopProgress = startProgressLoop(environment, options.playingProgressIntervalTime, () => {
             if (record.state !== SOUND_STATE_PLAYING) {
                 return
@@ -244,7 +248,7 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         loadControllers.get(record)?.abort()
         loadControllers.delete(record)
         mode.stop(record)
-        if (currentRecord() === record) {
+        if (progressRecord === record) {
             endProgress()
         }
         transition(record, 'stop')
@@ -317,6 +321,16 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         }
     }
 
+    // halts a sound, onStopped if it was playing, paused or seeking
+    const stopRecord = (record: SoundRecord): void => {
+        const wasActive = isActive(record)
+        const position = getCurrentTime(record)
+        haltRecord(record)
+        if (wasActive) {
+            safely(() => record.callbacks.onStopped?.(position))
+        }
+    }
+
     const onSoundEnded = (record: SoundRecord): void => {
         if (disconnected || record.state !== SOUND_STATE_PLAYING) {
             return
@@ -356,6 +370,10 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         }
         const record = resolved.item
         const view = viewOf(record)
+        // starts the audio context while the user interaction that called play() is still in
+        // progress (Safari allows it only then), the sound loads meanwhile
+        const resuming = graph.resume()
+        resuming.catch(() => {})
         const previous = currentRecord()
         setCurrentIndex(resolved.index)
         if (previous !== null && previous !== record) {
@@ -378,7 +396,7 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         }
         // the audio context runs before anything starts (rejects with play_not_allowed while
         // the browser keeps audio locked)
-        await graph.resume()
+        await resuming
         if (generation !== operation) {
             return view
         }
@@ -436,12 +454,7 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
             return null
         }
         operation += 1
-        const wasActive = isActive(record)
-        const position = getCurrentTime(record)
-        haltRecord(record)
-        if (wasActive) {
-            safely(() => record.callbacks.onStopped?.(position))
-        }
+        stopRecord(record)
         await graph.freeze()
         return viewOf(record)
     }
@@ -499,16 +512,26 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         }
     }
 
+    // undoes what onHidden did, also when the hidden action changed in between
     const onVisible = (): void => {
-        if (options.visibilityHiddenAction === VISIBILITY_HIDDEN_ACTION_PAUSE) {
-            if (pausedByVisibility) {
-                pausedByVisibility = false
-                play().catch(reportError)
-            }
-        } else if (mutedByVisibility) {
+        if (pausedByVisibility) {
+            pausedByVisibility = false
+            play().catch(reportError)
+        }
+        if (mutedByVisibility) {
             mutedByVisibility = false
             unMute().catch(reportError)
         }
+    }
+
+    // what the app does while the page is hidden wins over the automatic resume
+    const byApp = <A extends unknown[], R>(action: (...args: A) => R, flag: 'paused' | 'muted') => (...args: A): R => {
+        if (flag === 'paused') {
+            pausedByVisibility = false
+        } else {
+            mutedByVisibility = false
+        }
+        return action(...args)
     }
 
     function setVisibilityWatch(visibilityWatch: boolean): void {
@@ -569,26 +592,45 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         const previous = currentRecord()
         // without stopOnReset a sound that plays keeps playing, as the only sound of the queue
         const keep = !options.stopOnReset && previous !== null && (previous.state === SOUND_STATE_PLAYING || previous.state === SOUND_STATE_SEEKING) ? previous : null
-        if (options.stopOnReset && previous !== null) {
-            await stop()
-        }
-        for (const record of queue.items) {
-            if (record !== keep) {
-                haltRecord(record)
-                const view = viewOf(record)
-                views.delete(record)
-                records.delete(view)
-            }
-        }
+        const removed = queue.items.filter((record) => record !== keep)
+        // the new queue right away: sounds added after this call belong to it
         queue = keep === null ? createQueue() : { items: [keep], currentIndex: 0 }
+        if (options.stopOnReset && previous !== null) {
+            operation += 1
+            stopRecord(previous)
+        }
+        for (const record of removed) {
+            haltRecord(record)
+            mode.release(record)
+            const view = viewOf(record)
+            views.delete(record)
+            records.delete(view)
+        }
         emitQueueChange()
         emitCurrentSoundChange(currentRecord(), previous)
+        if (options.stopOnReset && previous !== null) {
+            await graph.freeze()
+        }
     }
 
     async function loadSound(sound: SoundView | SoundId, afterLoadingAction?: AfterLoadingAction): Promise<SoundView> {
         ensureConnected()
         const record = findRecord(sound)
-        await loadIfNeeded(record)
+        const current = currentRecord()
+        if (!mode.preloads && current !== null && current !== record) {
+            // one shared audio element: loading another sound takes it from the current sound
+            operation += 1
+            stopRecord(current)
+        }
+        try {
+            await loadIfNeeded(record)
+        } catch (error) {
+            // a newer action took over
+            if (isAbortError(error)) {
+                return viewOf(record)
+            }
+            throw error
+        }
         if (afterLoadingAction === AFTER_LOADING_PLAY) {
             await play({ whichSound: record.id })
         } else if (afterLoadingAction === AFTER_LOADING_SEEK) {
@@ -610,13 +652,13 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
     }
 
     return {
-        play,
-        pause,
-        stop,
-        next: () => play({ whichSound: 'next' }),
-        previous: () => play({ whichSound: 'previous' }),
-        first: () => play({ whichSound: 'first' }),
-        last: () => play({ whichSound: 'last' }),
+        play: byApp(play, 'paused'),
+        pause: byApp(pause, 'paused'),
+        stop: byApp(stop, 'paused'),
+        next: byApp(() => play({ whichSound: 'next' }), 'paused'),
+        previous: byApp(() => play({ whichSound: 'previous' }), 'paused'),
+        first: byApp(() => play({ whichSound: 'first' }), 'paused'),
+        last: byApp(() => play({ whichSound: 'last' }), 'paused'),
         setPosition: async (percent) => {
             ensureConnected()
             if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
@@ -628,7 +670,15 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
             }
             if (record.duration === null) {
                 // the duration comes with the loaded sound
-                await loadIfNeeded(record)
+                try {
+                    await loadIfNeeded(record)
+                } catch (error) {
+                    // a newer action took over
+                    if (isAbortError(error)) {
+                        return
+                    }
+                    throw error
+                }
             }
             await seekRecord(record, (record.duration ?? 0) * percent / 100)
         },
@@ -653,8 +703,8 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         },
         setVolume,
         getVolume: () => volume,
-        mute,
-        unMute,
+        mute: byApp(mute, 'muted'),
+        unMute: byApp(unMute, 'muted'),
         isMuted: () => muted,
         setLoopQueue: (loopQueue) => {
             ensureConnected()

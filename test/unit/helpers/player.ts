@@ -34,6 +34,8 @@ export interface FakeModeControl {
     // like buffer mode: until the seek's new source node started (after an await), the mode
     // reports the old position, and a pause or stop in between cancels the seek
     lazySeek: boolean
+    // false: like the audio element mode, one shared element plays every sound
+    preloads: boolean
 }
 
 // graph: like the real modes, start() connects to the master gain (creates it on first use)
@@ -53,6 +55,7 @@ export function createFakeMode(graph: () => AudioGraph | null = () => null): { m
         nextStartError: null,
         nextLoadError: null,
         lazySeek: false,
+        preloads: true,
         finishLoad: (id) => {
             const record = records.get(id) as SoundRecord
             loaded.add(record)
@@ -128,6 +131,11 @@ export function createFakeMode(graph: () => AudioGraph | null = () => null): { m
                 }
             }
             positions.set(sound.id, position)
+        },
+        get preloads() { return control.preloads },
+        release: (sound) => {
+            control.calls.push(`release ${String(sound.id)}`)
+            positions.delete(sound.id)
         },
         stop: (sound) => {
             control.calls.push(`stop ${String(sound.id)}`)

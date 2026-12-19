@@ -97,7 +97,23 @@ export function createBufferMode(graph: AudioGraph, load: Loader): PlaybackMode 
         return true
     }
 
+    // a sound the mode never started has nothing to stop (no handle)
+    const stop = (sound: SoundRecord): void => {
+        const handle = handles.get(sound)
+        if (handle !== undefined) {
+            handle.generation += 1
+            stopSource(handle)
+        }
+    }
+
+    const release = (sound: SoundRecord): void => {
+        stop(sound)
+        handles.get(sound)?.gain?.disconnect()
+        handles.delete(sound)
+    }
+
     return {
+        preloads: true,
         isLoaded: (sound) => sound.audioBuffer !== null,
         load: async (sound, signal, onProgress) => {
             if (sound.audioBuffer !== null) {
@@ -134,24 +150,19 @@ export function createBufferMode(graph: AudioGraph, load: Loader): PlaybackMode 
         start,
         pause: (sound) => {
             const position = getPosition(sound)
-            const handle = handleOf(sound)
-            handle.generation += 1
-            stopSource(handle)
+            stop(sound)
             return position
         },
         seek: async (sound, position) => {
-            const handle = handleOf(sound)
+            const handle = handles.get(sound)
             // a new source node at the new position (they can't change their position)
-            if (handle.source !== null) {
+            if (handle?.source) {
                 // a playing source means a start set onEnded
                 await start(sound, position, handle.onEnded as () => void)
             }
         },
-        stop: (sound) => {
-            const handle = handleOf(sound)
-            handle.generation += 1
-            stopSource(handle)
-        },
+        stop,
+        release,
         getPosition,
         applySettings: (sound) => {
             const handle = handles.get(sound)
@@ -163,12 +174,9 @@ export function createBufferMode(graph: AudioGraph, load: Loader): PlaybackMode 
             }
         },
         dispose: () => {
-            for (const handle of handles.values()) {
-                handle.generation += 1
-                stopSource(handle)
-                handle.gain?.disconnect()
+            for (const sound of [...handles.keys()]) {
+                release(sound)
             }
-            handles.clear()
         },
     }
 }

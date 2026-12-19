@@ -400,3 +400,89 @@ test('while a seek is pending the current time is the seek target, progress repo
     assert.deepEqual(reports[reports.length - 1], [60, 10, 6])
     await t.restore()
 })
+
+test('loadSound() and setPosition() that a newer action interrupts resolve instead of rejecting with an AbortError', async () => {
+    const t = createTestPlayer()
+    t.control.manualLoads = true
+    const a = t.add('a')
+    t.add('b')
+    const loading = t.player.loadSound(a)
+    const seeking = t.player.setPosition(50)
+    const next = t.player.next()
+    await settle()
+    t.control.finishLoad('b')
+    assert.equal(await loading, a)
+    assert.equal(await seeking, undefined)
+    await next
+    await t.restore()
+})
+
+test('one shared audio element (a mode that cannot preload): loadSound() of another sound stops the current sound first', async () => {
+    const t = createTestPlayer()
+    t.control.preloads = false
+    const stopped: number[] = []
+    const a = t.add('a', { onStopped: (position: number) => stopped.push(position) })
+    const b = t.add('b')
+    await t.player.play()
+    t.control.setPosition('a', 2)
+    await t.player.loadSound(b)
+    assert.equal(a.state, STOPPED)
+    assert.deepEqual(stopped, [2])
+    await t.player.play()
+    assert.equal(a.state, PLAYING)
+    // a mode that preloads keeps playing
+    t.control.preloads = true
+    await t.player.loadSound(b)
+    assert.equal(a.state, PLAYING)
+    await t.restore()
+})
+
+test('one shared audio element: loadSound() of another sound while play() of the current one is pending, the current sound does not start', async () => {
+    const t = createTestPlayer()
+    t.control.preloads = false
+    const a = t.add('a')
+    const b = t.add('b')
+    const playing = t.player.play()
+    const loading = t.player.loadSound(b)
+    assert.equal(await playing, a)
+    assert.equal(await loading, b)
+    assert.equal(a.state, STOPPED)
+    assert.equal(t.control.calls.some((call) => call.startsWith('start')), false)
+    await t.restore()
+})
+
+test('play() starts the audio context while the user interaction is in progress, before the sound loads (Safari)', async () => {
+    let inInteraction = false
+    const t = createTestPlayer({}, {}, (environment) => ({
+        ...environment,
+        createAudioContext: () => {
+            const context = environment.createAudioContext()
+            const resume = context.resume.bind(context)
+            // Safari allows resume() only during the user interaction
+            context.resume = () => inInteraction ? resume() : new Promise(() => {})
+            return context
+        },
+        isAudioAllowed: () => inInteraction ? true : null,
+        setTimeout: (callback) => { callback(); return 0 },
+    }))
+    t.control.manualLoads = true
+    const sound = t.add('a')
+    inInteraction = true
+    const playing = t.player.play()
+    inInteraction = false
+    await settle()
+    t.control.finishLoad('a')
+    await playing
+    assert.equal(sound.state, PLAYING)
+    await t.restore()
+})
+
+test('loadSound() and setPosition() still reject when the load fails', async () => {
+    const t = createTestPlayer()
+    const a = t.add('a')
+    t.control.nextLoadError = new PlayerError('load_failed', 'not found', { soundId: 'a' })
+    await assert.rejects(t.player.loadSound(a), { name: 'PlayerError', code: 'load_failed' })
+    t.control.nextLoadError = new PlayerError('decode_failed', 'broken', { soundId: 'a' })
+    await assert.rejects(t.player.setPosition(50), { name: 'PlayerError', code: 'decode_failed' })
+    await t.restore()
+})

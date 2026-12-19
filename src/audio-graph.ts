@@ -34,7 +34,7 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
     let masterGain: GainNode | null = null
     let gain = options.gain
 
-    const getContext = async (): Promise<AudioContext> => {
+    const contextNow = (): AudioContext => {
         if (context === null || context.state === 'closed') {
             context = environment.createAudioContext()
             masterGain = null
@@ -42,8 +42,11 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
         return context
     }
 
+    const getContext = async (): Promise<AudioContext> => contextNow()
+
+    // synchronous up to the resume() call: Safari only allows it during the user interaction
     const resume = async (): Promise<AudioContext> => {
-        const audioContext = await getContext()
+        const audioContext = contextNow()
         // browsers without resume() run their context right away
         if (audioContext.state === 'running' || typeof audioContext.resume !== 'function') {
             return audioContext

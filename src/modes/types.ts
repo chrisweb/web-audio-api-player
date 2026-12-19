@@ -5,6 +5,8 @@ export type ProgressCallback = (percent: number, total: number, loaded: number) 
 // what the player needs from a player mode; each mode keeps its browser objects
 // (source nodes, gain nodes, the audio element) to itself
 export interface PlaybackMode {
+    // false: one shared audio source, loading a sound takes it from the sound that has it
+    readonly preloads: boolean
     isLoaded(sound: SoundRecord): boolean
     // fills the sound's duration (unless set manually) and the mode's data,
     // rejects with a PlayerError (load_failed, decode_failed) or with the signal's reason
@@ -17,6 +19,8 @@ export interface PlaybackMode {
     pause(sound: SoundRecord): number
     seek(sound: SoundRecord, position: number): Promise<void>
     stop(sound: SoundRecord): void
+    // stops the sound and forgets everything the mode keeps for it (the sound left the queue)
+    release(sound: SoundRecord): void
     // always a number (seconds)
     getPosition(sound: SoundRecord): number
     // applies the sound's loop and gain to what is playing

@@ -188,3 +188,37 @@ test('setLoop and setGain reach the mode, an invalid gain is refused', async () 
     assert.deepEqual(t.control.calls, ['settings a', 'settings a'])
     await t.restore()
 })
+
+test('sounds added right after resetQueue() belong to the new queue', async () => {
+    for (const stopOnReset of [true, false]) {
+        const t = createTestPlayer({ stopOnReset })
+        const stopped: number[] = []
+        t.add('a', { onStopped: (position: number) => stopped.push(position) })
+        await t.player.play()
+        void t.player.resetQueue()
+        const b = t.add('b')
+        await t.player.play({ whichSound: 'b' })
+        await settle()
+        assert.deepEqual(t.player.getQueue().map((sound) => sound.id), stopOnReset ? ['b'] : ['a', 'b'], `stopOnReset ${String(stopOnReset)}`)
+        assert.equal(b.state, 'sound_state_playing')
+        assert.deepEqual(stopped, stopOnReset ? [0] : [])
+        await t.restore()
+    }
+})
+
+test('resetQueue() lets the mode release the sounds it removes', async () => {
+    const keeping = createTestPlayer({ stopOnReset: false })
+    keeping.add('a')
+    keeping.add('b')
+    await keeping.player.play()
+    await keeping.player.resetQueue()
+    assert.deepEqual(keeping.control.calls.filter((call) => call.startsWith('release')), ['release b'])
+    await keeping.restore()
+    const stopping = createTestPlayer({ stopOnReset: true })
+    stopping.add('a')
+    stopping.add('b')
+    await stopping.player.play()
+    await stopping.player.resetQueue()
+    assert.deepEqual(stopping.control.calls.filter((call) => call.startsWith('release')), ['release a', 'release b'])
+    await stopping.restore()
+})

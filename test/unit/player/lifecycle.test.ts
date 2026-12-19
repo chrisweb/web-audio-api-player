@@ -222,3 +222,44 @@ test('play() rejects with play_not_allowed while the browser keeps audio locked,
     assert.equal(sound.state, 'sound_state_playing')
     await t.restore()
 })
+
+test('visibility: what the app does while the page is hidden wins over the automatic resume', async () => {
+    const t = createTestPlayer({ visibilityWatch: true })
+    const document = t.browser.window.document as unknown as Document
+    const window = t.browser.window as unknown as { Event: typeof Event }
+    const a = t.add('a')
+    await t.player.play()
+    hide(document, true, window)
+    await settle()
+    assert.equal(a.state, PAUSED)
+    // a sleep timer stops the music while the screen is off
+    await t.player.stop()
+    hide(document, false, window)
+    await settle()
+    assert.equal(a.state, 'sound_state_stopped')
+    // muted by the visibility watch, the app mutes too: stays muted
+    t.player.setVisibilityHiddenAction(VISIBILITY_HIDDEN_ACTION_MUTE)
+    hide(document, true, window)
+    await settle()
+    await t.player.mute()
+    hide(document, false, window)
+    await settle()
+    assert.equal(t.player.isMuted(), true)
+    await t.restore()
+})
+
+test('visibility: changing the hidden action while the page is hidden still undoes the first one', async () => {
+    const t = createTestPlayer({ visibilityWatch: true, visibilityHiddenAction: VISIBILITY_HIDDEN_ACTION_MUTE })
+    const document = t.browser.window.document as unknown as Document
+    const window = t.browser.window as unknown as { Event: typeof Event }
+    t.add('a')
+    await t.player.play()
+    hide(document, true, window)
+    await settle()
+    assert.equal(t.player.isMuted(), true)
+    t.player.setVisibilityHiddenAction(VISIBILITY_HIDDEN_ACTION_PAUSE)
+    hide(document, false, window)
+    await settle()
+    assert.equal(t.player.isMuted(), false)
+    await t.restore()
+})
