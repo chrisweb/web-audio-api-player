@@ -1,0 +1,72 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { AudioContext as MockAudioContext } from 'standardized-audio-context-mock'
+import { browserEnvironment } from '../../src/environment.ts'
+import { installBrowser } from './helpers/browser.ts'
+
+test('the standard AudioContext', async () => {
+    const browser = installBrowser()
+    const environment = browserEnvironment(browser.globals)
+    assert.deepEqual(environment.support, { audioContext: true, audioElement: true })
+    assert.ok(environment.createAudioContext() instanceof MockAudioContext)
+    await browser.restore()
+})
+
+test('only the prefixed webkitAudioContext (the fallback works)', async () => {
+    const browser = installBrowser({ webkitOnly: true })
+    const environment = browserEnvironment(browser.globals)
+    assert.equal(environment.support.audioContext, true)
+    assert.ok(environment.createAudioContext() instanceof MockAudioContext)
+    await browser.restore()
+})
+
+test('no Web Audio API: not supported', async () => {
+    const browser = installBrowser({ withoutWebAudio: true })
+    const environment = browserEnvironment(browser.globals)
+    assert.equal(environment.support.audioContext, false)
+    assert.throws(() => environment.createAudioContext(), { name: 'PlayerError', code: 'not_supported' })
+    await browser.restore()
+})
+
+test('an audio element without canPlayType: not supported', async () => {
+    const browser = installBrowser()
+    Object.defineProperty(browser.window.HTMLMediaElement.prototype, 'canPlayType', { value: undefined })
+    const environment = browserEnvironment(browser.globals)
+    assert.equal(environment.support.audioElement, false)
+    assert.equal(environment.canPlayType('audio/mpeg'), '')
+    await browser.restore()
+})
+
+test('canPlayType asks an audio element', async () => {
+    const browser = installBrowser({ canPlayType: (mimeType) => mimeType === 'audio/mpeg; codecs="mp3"' ? 'probably' : '' })
+    const environment = browserEnvironment(browser.globals)
+    assert.equal(environment.canPlayType('audio/mpeg; codecs="mp3"'), 'probably')
+    assert.equal(environment.canPlayType('audio/ogg; codecs="vorbis"'), '')
+    await browser.restore()
+})
+
+test('storage, document, audio elements, animation frames and XMLHttpRequest come from the browser', async () => {
+    const browser = installBrowser()
+    const environment = browserEnvironment(browser.globals)
+    assert.equal(environment.storage, browser.window.localStorage)
+    assert.equal(environment.document, browser.window.document)
+    assert.equal(environment.XMLHttpRequest, browser.window.XMLHttpRequest)
+    assert.equal(environment.createAudioElement().tagName, 'AUDIO')
+    // a frame that runs, and a cancelled frame that never runs
+    let ran = false
+    let cancelledRan = false
+    await new Promise<void>((resolve) => environment.requestAnimationFrame(() => { ran = true; resolve() }))
+    const id = environment.requestAnimationFrame(() => { cancelledRan = true })
+    environment.cancelAnimationFrame(id)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.equal(ran, true)
+    assert.equal(cancelledRan, false)
+    await browser.restore()
+})
+
+test('a localStorage that throws on access gives no storage', async () => {
+    const browser = installBrowser()
+    Object.defineProperty(browser.window, 'localStorage', { get: () => { throw new Error('SecurityError') } })
+    assert.equal(browserEnvironment(browser.globals).storage, null)
+    await browser.restore()
+})
