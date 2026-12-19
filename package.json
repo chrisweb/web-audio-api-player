@@ -1,6 +1,6 @@
 {
     "name": "web-audio-api-player",
-    "version": "5.3.2",
+    "version": "6.0.0-beta.1",
     "description": "web audio api player",
     "keywords": [
         "web",
@@ -35,24 +35,35 @@
     },
     "type": "module",
     "scripts": {
-        "build": "rollup --config rollup.config.ts --configPlugin typescript --configImportAttributesKey with",
-        "lint": "npx eslint src/**/* examples/simple-player/client/**/* examples/simple-player/server/**/*",
-        "watch": "rollup -cw ./scripts/dist.js"
+        "build": "rollup --config rollup.config.mjs",
+        "lint": "eslint . --max-warnings 0",
+        "watch": "npm run build -- --watch",
+        "typecheck": "tsc --noEmit",
+        "test-browser": "node --test --test-timeout=600000 \"test/browser/*.test.js\"",
+        "test": "npm run build && npm run typecheck && npm run test-coverage && npm run test-browser",
+        "example-install": "npm ci --prefix examples/simple-player/client && npm ci --prefix examples/simple-player/server",
+        "example-build": "npm run build --prefix examples/simple-player/client && npm run build --prefix examples/simple-player/server",
+        "test-example": "npm run build && npm run example-build && node --test --test-timeout=600000 \"test/example/*.test.js\"",
+        "test-unit": "node --test \"test/unit/**/*.test.ts\"",
+        "test-coverage": "c8 --100 --all --include \"src/**\" --exclude \"src/**/types.ts\" --reporter text --reporter lcov npm run test-unit"
     },
     "devDependencies": {
-        "@eslint/eslintrc": "3.3.1",
-        "@eslint/js": "9.23.0",
-        "@rollup/plugin-node-resolve": "16.0.1",
-        "@rollup/plugin-terser": "0.4.4",
-        "@rollup/plugin-typescript": "12.1.2",
-        "@typescript-eslint/eslint-plugin": "8.28.0",
-        "@typescript-eslint/parser": "8.28.0",
-        "eslint": "9.23.0",
-        "globals": "16.0.0",
-        "rollup": "4.37.0",
-        "typescript": "5.8.2"
-    },
-    "overrides": {
-        "serialize-javascript": "6.0.2"
+        "@eslint/js": "10.0.1",
+        "@happy-dom/global-registrator": "21.0.4",
+        "@rollup/plugin-node-resolve": "16.1.0",
+        "@rollup/plugin-terser": "1.1.0",
+        "@rollup/plugin-typescript": "12.4.0",
+        "@types/node": "26.6.12",
+        "c8": "12.0.0",
+        "eslint": "10.17.0",
+        "globals": "17.15.0",
+        "happy-dom": "21.0.4",
+        "playwright": "1.66.0",
+        "rollup": "4.71.0",
+        "rollup-plugin-dts": "6.5.1",
+        "standardized-audio-context-mock": "10.0.1",
+        "tslib": "2.9.1",
+        "typescript": "6.0.3",
+        "typescript-eslint": "8.76.0"
     }
 }

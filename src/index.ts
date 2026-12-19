@@ -1,4 +1,52 @@
-'use strict';
-
-export { PlayerCore, ICoreOptions, ISoundsQueueOptions, IPlayOptions  } from './library/core';
-export { PlayerSound, ISoundAttributes, ISound } from './library/sound';
+export { createPlayer } from './player.ts'
+export { PlayerError } from './errors.ts'
+export type { PlayerErrorCode } from './errors.ts'
+export {
+    PLAYER_MODE_AUDIO,
+    PLAYER_MODE_AJAX,
+    PLAYER_MODE_FETCH,
+    WHERE_IN_QUEUE_AT_START,
+    WHERE_IN_QUEUE_AT_END,
+    PLAY_SOUND_NEXT,
+    PLAY_SOUND_PREVIOUS,
+    PLAY_SOUND_FIRST,
+    PLAY_SOUND_LAST,
+    AFTER_LOADING_SEEK,
+    AFTER_LOADING_PLAY,
+    VISIBILITY_HIDDEN_ACTION_MUTE,
+    VISIBILITY_HIDDEN_ACTION_PAUSE,
+    SOUND_STATE_STOPPED,
+    SOUND_STATE_LOADING,
+    SOUND_STATE_PLAYING,
+    SOUND_STATE_PAUSED,
+    SOUND_STATE_SEEKING,
+} from './constants.ts'
+export type {
+    Player,
+    PlayerOptions,
+    PlayOptions,
+    SoundsQueueOptions,
+    SoundSource,
+    SoundAttributes,
+    SoundView,
+    SoundState,
+    SoundId,
+    PlayerMode,
+    VisibilityHiddenAction,
+    WhereInQueue,
+    AfterLoadingAction,
+    WhichSound,
+    CrossOrigin,
+    OnLoadingCallback,
+    OnPlayingCallback,
+    OnSeekingCallback,
+    OnStartedCallback,
+    OnPausedCallback,
+    OnResumedCallback,
+    OnStoppedCallback,
+    OnEndedCallback,
+    OnErrorCallback,
+    OnVolumeChangeCallback,
+    OnCurrentSoundChangeCallback,
+    OnQueueChangeCallback,
+} from './types.ts'

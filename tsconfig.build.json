@@ -1,0 +1,11 @@
+{
+    // what rollup builds: only the sources, without the node types of the tests
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+        "types": []
+    },
+    "include": [
+        "src"
+    ],
+    "exclude": []
+}
