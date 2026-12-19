@@ -42,11 +42,11 @@ test('an unsupported browser: createPlayer throws and leaves no listener', async
 test('audio mode needs audio elements, ajax mode does not, an injected context is enough', async () => {
     const browser = installBrowser()
     const environment = browserEnvironment(browser.globals)
-    const withoutElements: Environment = { ...environment, support: { audioContext: true, audioElement: false } }
+    const withoutElements: Environment = { ...environment, support: { audioContext: true, audioElement: false, fetch: true } }
     assert.throws(() => createPlayerWithEnvironment({ loadPlayerMode: PLAYER_MODE_AUDIO }, withoutElements), { code: 'not_supported' })
     const ajax = createPlayerWithEnvironment({ loadPlayerMode: PLAYER_MODE_AJAX }, withoutElements)
     await ajax.disconnect()
-    const withoutWebAudio: Environment = { ...environment, support: { audioContext: false, audioElement: true } }
+    const withoutWebAudio: Environment = { ...environment, support: { audioContext: false, audioElement: true, fetch: true } }
     const injected = createPlayerWithEnvironment({ audioContext: new MockAudioContext() as unknown as AudioContext }, withoutWebAudio)
     await injected.disconnect()
     await browser.restore()

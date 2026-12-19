@@ -7,7 +7,7 @@ import { installBrowser } from './helpers/browser.ts'
 test('the standard AudioContext', async () => {
     const browser = installBrowser()
     const environment = browserEnvironment(browser.globals)
-    assert.deepEqual(environment.support, { audioContext: true, audioElement: true })
+    assert.deepEqual(environment.support, { audioContext: true, audioElement: true, fetch: true })
     assert.ok(environment.createAudioContext() instanceof MockAudioContext)
     await browser.restore()
 })
@@ -110,5 +110,19 @@ test('isAudioAllowed: the autoplay policy (Firefox), else whether a user interac
     let asked = ''
     withNavigator({ getAutoplayPolicy: (type: string) => { asked = type; return 'allowed' } }).isAudioAllowed()
     assert.equal(asked, 'audiocontext')
+    await browser.restore()
+})
+
+test('fetch comes from the browser, and support says whether there is one', async () => {
+    const browser = installBrowser()
+    const calls: unknown[][] = []
+    const fetch = (...args: unknown[]) => { calls.push(args); return Promise.resolve(new Response('x')) }
+    const withFetch = browserEnvironment({ ...browser.window, document: browser.window.document, fetch } as unknown as typeof globalThis)
+    const init: RequestInit = { credentials: 'include' }
+    await withFetch.fetch('/a', init)
+    assert.deepEqual(calls, [['/a', init]])
+    assert.equal(withFetch.support.fetch, true)
+    const withoutFetch = browserEnvironment({ ...browser.window, document: browser.window.document, fetch: undefined } as unknown as typeof globalThis)
+    assert.equal(withoutFetch.support.fetch, false)
     await browser.restore()
 })

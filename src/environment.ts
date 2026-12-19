@@ -7,6 +7,7 @@ export interface Environment {
     readonly support: {
         readonly audioContext: boolean
         readonly audioElement: boolean
+        readonly fetch: boolean
     }
     createAudioContext(): AudioContext
     createAudioElement(): HTMLAudioElement
@@ -16,6 +17,8 @@ export interface Environment {
     requestAnimationFrame(callback: FrameRequestCallback): number
     cancelAnimationFrame(id: number): void
     readonly XMLHttpRequest: typeof XMLHttpRequest
+    // only called when support.fetch is true
+    fetch(input: string, init: RequestInit): Promise<Response>
     // shows an error in the console as uncaught, without stopping the caller
     // (exceptions of the app's callbacks, errors nobody awaits without onError)
     reportError(error: unknown): void
@@ -34,6 +37,7 @@ interface BrowserGlobals {
     requestAnimationFrame: typeof requestAnimationFrame
     cancelAnimationFrame: typeof cancelAnimationFrame
     XMLHttpRequest: typeof XMLHttpRequest
+    fetch?: typeof fetch
     // since 2021 (Chrome 95, Firefox 93, Safari 15.4)
     reportError?: (error: unknown) => void
     setTimeout: (callback: () => void, ms?: number) => number
@@ -64,6 +68,7 @@ export function browserEnvironment(globalObject: typeof globalThis = globalThis)
         support: {
             audioContext: AudioContextClass !== undefined,
             audioElement: hasCanPlayType,
+            fetch: typeof globals.fetch === 'function',
         },
         createAudioContext: () => {
             if (AudioContextClass === undefined) {
@@ -78,6 +83,8 @@ export function browserEnvironment(globalObject: typeof globalThis = globalThis)
         requestAnimationFrame: (callback) => globals.requestAnimationFrame(callback),
         cancelAnimationFrame: (id) => globals.cancelAnimationFrame(id),
         XMLHttpRequest: globals.XMLHttpRequest,
+        // called on globals: browsers throw "Illegal invocation" for a fetch without its window
+        fetch: (input, init) => (globals.fetch as typeof fetch).call(globals, input, init),
         reportError: (error) => {
             if (typeof globals.reportError === 'function') {
                 globals.reportError(error)
