@@ -51,6 +51,7 @@ function browserEnvironment(globalObject = globalThis) {
         support: {
             audioContext: AudioContextClass !== undefined,
             audioElement: hasCanPlayType,
+            fetch: typeof globals.fetch === 'function',
         },
         createAudioContext: () => {
             if (AudioContextClass === undefined) {
@@ -65,6 +66,8 @@ function browserEnvironment(globalObject = globalThis) {
         requestAnimationFrame: (callback) => globals.requestAnimationFrame(callback),
         cancelAnimationFrame: (id) => globals.cancelAnimationFrame(id),
         XMLHttpRequest: globals.XMLHttpRequest,
+        // called on globals: browsers throw "Illegal invocation" for a fetch without its window
+        fetch: (input, init) => globals.fetch.call(globals, input, init),
         reportError: (error) => {
             if (typeof globals.reportError === 'function') {
                 globals.reportError(error);
@@ -906,6 +909,8 @@ function createXhrLoader(environment, crossOrigin) {
         };
         signal.addEventListener('abort', onAbort, { once: true });
         const settle = () => signal.removeEventListener('abort', onAbort);
+        // the load always ends at 100%: Firefox fires no progress events for fast loads
+        let lastPercent = 0;
         request.open('GET', url, true);
         request.responseType = 'arraybuffer';
         request.withCredentials = crossOrigin === 'use-credentials';
@@ -913,7 +918,11 @@ function createXhrLoader(environment, crossOrigin) {
             settle();
             // onload also fires for HTTP errors
             if (request.status >= 200 && request.status <= 299) {
-                resolve(request.response);
+                const response = request.response;
+                if (lastPercent < 100) {
+                    onProgress(100, response.byteLength, response.byteLength);
+                }
+                resolve(response);
             }
             else {
                 reject(new PlayerError('load_failed', `loading ${url} failed: HTTP ${request.status}`));
@@ -925,11 +934,87 @@ function createXhrLoader(environment, crossOrigin) {
         };
         request.onprogress = (event) => {
             if (event.lengthComputable) {
-                onProgress(Math.round((event.loaded / event.total) * 100), event.total, event.loaded);
+                lastPercent = Math.round((event.loaded / event.total) * 100);
+                onProgress(lastPercent, event.total, event.loaded);
             }
         };
         request.send();
     });
+}
+
+// loads a whole file with fetch (PLAYER_MODE_FETCH): the progress comes from reading the body
+// stream and counting its bytes against Content-Length, without a body stream or a usable
+// length the file arrives in one piece through arrayBuffer(), the progress only at the end
+function createFetchLoader(environment, crossOrigin) {
+    const credentials = crossOrigin === 'use-credentials' ? 'include' : 'same-origin';
+    return async (url, signal, onProgress) => {
+        throwIfAborted(signal);
+        // an error while the signal is aborted is the abort, any other one a failed load
+        const fail = (error, reason) => {
+            throwIfAborted(signal);
+            throw new PlayerError('load_failed', `loading ${url} failed: ${reason}`, { cause: error });
+        };
+        let response;
+        try {
+            response = await environment.fetch(url, { signal, credentials });
+        }
+        catch (error) {
+            return fail(error, 'network error');
+        }
+        if (!response.ok) {
+            throw new PlayerError('load_failed', `loading ${url} failed: HTTP ${response.status}`);
+        }
+        const total = Number(response.headers.get('Content-Length'));
+        if (response.body === null || !(total > 0)) {
+            let whole;
+            try {
+                whole = await response.arrayBuffer();
+            }
+            catch (error) {
+                return fail(error, 'the connection broke');
+            }
+            onProgress(100, whole.byteLength, whole.byteLength);
+            return whole;
+        }
+        // a loop over read(), not for await: Safari can't iterate streams
+        const reader = response.body.getReader();
+        // some browsers keep reading a body that already started when the request gets aborted
+        const onAbort = () => {
+            reader.cancel().catch(() => { });
+        };
+        signal.addEventListener('abort', onAbort);
+        const chunks = [];
+        let loaded = 0;
+        try {
+            for (;;) {
+                const { done, value } = await reader.read();
+                throwIfAborted(signal);
+                if (done) {
+                    break;
+                }
+                chunks.push(value);
+                loaded += value.byteLength;
+                // a compressed transfer counts more bytes than Content-Length
+                onProgress(Math.min(100, Math.round((loaded / total) * 100)), total, loaded);
+            }
+        }
+        catch (error) {
+            if (signal.aborted) {
+                throw abortReason(signal);
+            }
+            return fail(error, 'the connection broke');
+        }
+        finally {
+            signal.removeEventListener('abort', onAbort);
+        }
+        const bytes = new Uint8Array(loaded);
+        let offset = 0;
+        for (const chunk of chunks) {
+            bytes.set(chunk, offset);
+            offset += chunk.byteLength;
+        }
+        return bytes.buffer;
+    };
 }
 
 const DEFAULT_OPTIONS = {
@@ -985,15 +1070,16 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
     if (isAudioMode && !environment.support.audioElement) {
         throw new PlayerError('not_supported', 'this browser has no audio element');
     }
-    if (options.loadPlayerMode === PLAYER_MODE_FETCH) {
-        throw new PlayerError('not_supported', 'PLAYER_MODE_FETCH is not available in this version yet');
+    const isFetchMode = options.loadPlayerMode === PLAYER_MODE_FETCH;
+    if (isFetchMode && !environment.support.fetch) {
+        throw new PlayerError('not_supported', 'this browser has no fetch()');
     }
     let volume = readInitialVolume(options.volume, options.persistVolume, environment.storage);
     let muted = false;
     const graph = createAudioGraph(environment, { audioContext: userOptions.audioContext, gain: volumeToGain(volume), volumeTransitionTime: options.volumeTransitionTime, resumeTimeout: RESUME_TIMEOUT });
     const mode = isAudioMode
             ? createAudioElementMode(graph, environment, { addAudioElementsToDom: options.addAudioElementsToDom, crossOrigin: options.crossOrigin })
-            : createBufferMode(graph, createXhrLoader(environment, options.crossOrigin));
+            : createBufferMode(graph, isFetchMode ? createFetchLoader(environment, options.crossOrigin) : createXhrLoader(environment, options.crossOrigin));
     let queue = createQueue();
     const views = new Map();
     const records = new WeakMap();

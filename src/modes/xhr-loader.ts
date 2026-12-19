@@ -20,6 +20,8 @@ export function createXhrLoader(environment: Pick<Environment, 'XMLHttpRequest'>
         }
         signal.addEventListener('abort', onAbort, { once: true })
         const settle = (): void => signal.removeEventListener('abort', onAbort)
+        // the load always ends at 100%: Firefox fires no progress events for fast loads
+        let lastPercent = 0
         request.open('GET', url, true)
         request.responseType = 'arraybuffer'
         request.withCredentials = crossOrigin === 'use-credentials'
@@ -27,7 +29,11 @@ export function createXhrLoader(environment: Pick<Environment, 'XMLHttpRequest'>
             settle()
             // onload also fires for HTTP errors
             if (request.status >= 200 && request.status <= 299) {
-                resolve(request.response as ArrayBuffer)
+                const response = request.response as ArrayBuffer
+                if (lastPercent < 100) {
+                    onProgress(100, response.byteLength, response.byteLength)
+                }
+                resolve(response)
             } else {
                 reject(new PlayerError('load_failed', `loading ${url} failed: HTTP ${request.status}`))
             }
@@ -38,7 +44,8 @@ export function createXhrLoader(environment: Pick<Environment, 'XMLHttpRequest'>
         }
         request.onprogress = (event) => {
             if (event.lengthComputable) {
-                onProgress(Math.round((event.loaded / event.total) * 100), event.total, event.loaded)
+                lastPercent = Math.round((event.loaded / event.total) * 100)
+                onProgress(lastPercent, event.total, event.loaded)
             }
         }
         request.send()

@@ -52,9 +52,33 @@ test('audio mode needs audio elements, ajax mode does not, an injected context i
     await browser.restore()
 })
 
-test('fetch mode is not available yet (plan B)', async () => {
+test('fetch mode needs fetch', async () => {
     const browser = installBrowser()
-    assert.throws(() => createPlayerWithEnvironment({ loadPlayerMode: PLAYER_MODE_FETCH }, browserEnvironment(browser.globals)), { code: 'not_supported' })
+    const environment = browserEnvironment(browser.globals)
+    const withoutFetch: Environment = { ...environment, support: { ...environment.support, fetch: false } }
+    assert.throws(() => createPlayerWithEnvironment({ loadPlayerMode: PLAYER_MODE_FETCH }, withoutFetch), { name: 'PlayerError', code: 'not_supported' })
+    await browser.restore()
+})
+
+test('fetch mode loads through fetch and plays the decoded buffer', async () => {
+    const browser = installBrowser()
+    const requests: { url: string, init: RequestInit }[] = []
+    const environment: Environment = {
+        ...browserEnvironment(browser.globals),
+        fetch: async (url, init) => {
+            requests.push({ url, init })
+            return new Response(new Uint8Array(8), { headers: { 'Content-Length': '8' } })
+        },
+    }
+    const player = createPlayerWithEnvironment({ loadPlayerMode: PLAYER_MODE_FETCH, persistVolume: false }, environment)
+    const loading: number[][] = []
+    const sound = player.addSoundToQueue({ soundAttributes: { id: 'a', source: { url: '/a.wav', codec: 'wav' }, onLoading: (...args) => loading.push(args) } })
+    await player.play()
+    assert.equal(sound.state, 'sound_state_playing')
+    assert.equal(requests[0]?.url, '/a.wav')
+    assert.equal(requests[0]?.init.credentials, 'same-origin')
+    assert.deepEqual(loading, [[100, 8, 8]])
+    await player.disconnect()
     await browser.restore()
 })
 
@@ -65,7 +89,7 @@ test('createPlayer uses the real browser modes', async () => {
         Object.defineProperty(globalThis, name, { configurable: true, writable: true, value: (browser.window as unknown as Record<string, unknown>)[name] })
     }
     try {
-        for (const mode of [PLAYER_MODE_AUDIO, PLAYER_MODE_AJAX] as const) {
+        for (const mode of [PLAYER_MODE_AUDIO, PLAYER_MODE_AJAX, PLAYER_MODE_FETCH] as const) {
             const player = createPlayer({ loadPlayerMode: mode })
             player.addSoundToQueue({ soundAttributes: { id: 'a', source: { url: 'a.mp3' } } })
             assert.equal(player.getQueue().length, 1)

@@ -6,7 +6,7 @@ import { installPageHelpers } from './page-helpers.js'
 const DIST_DIRECTORY = fileURLToPath(new URL('../../../dist/', import.meta.url))
 const ORIGIN = 'http://player.test'
 
-export const MODES = ['player_mode_audio', 'player_mode_ajax']
+export const MODES = ['player_mode_audio', 'player_mode_ajax', 'player_mode_fetch']
 
 // every test runs against both builds, the minified one drops console calls and renames internals
 export const BUILDS = ['index.js', 'index.min.js']

@@ -63,7 +63,7 @@ test('use-credentials sends cookies', async () => {
     assert.equal(fake.calls[0]?.init.credentials, 'include')
 })
 
-test('without a body stream or a usable Content-Length: arrayBuffer(), no progress', async () => {
+test('without a body stream or a usable Content-Length: arrayBuffer(), the progress only at the end', async () => {
     const withoutStream = {
         ok: true,
         status: 200,
@@ -81,7 +81,7 @@ test('without a body stream or a usable Content-Length: arrayBuffer(), no progre
         const progress: number[][] = []
         const loaded = await createFetchLoader(fakeFetch(() => answer).environment, 'anonymous')('/a.wav', new AbortController().signal, (...args) => progress.push(args))
         assert.deepEqual(bytesOf(loaded), [1, 2, 3])
-        assert.deepEqual(progress, [])
+        assert.deepEqual(progress, [[100, 3, 3]])
     }
 })
 

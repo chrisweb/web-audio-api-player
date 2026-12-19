@@ -25,6 +25,7 @@ import { startProgressLoop } from './progress.ts'
 import { createAudioElementMode } from './modes/audio-element.ts'
 import { createBufferMode } from './modes/buffer.ts'
 import { createXhrLoader } from './modes/xhr-loader.ts'
+import { createFetchLoader } from './modes/fetch-loader.ts'
 import type { Environment } from './environment.ts'
 import type { AudioGraph } from './audio-graph.ts'
 import type { Queue } from './queue.ts'
@@ -123,8 +124,9 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
     if (isAudioMode && !environment.support.audioElement) {
         throw new PlayerError('not_supported', 'this browser has no audio element')
     }
-    if (options.loadPlayerMode === PLAYER_MODE_FETCH) {
-        throw new PlayerError('not_supported', 'PLAYER_MODE_FETCH is not available in this version yet')
+    const isFetchMode = options.loadPlayerMode === PLAYER_MODE_FETCH
+    if (isFetchMode && !environment.support.fetch) {
+        throw new PlayerError('not_supported', 'this browser has no fetch()')
     }
 
     let volume = readInitialVolume(options.volume, options.persistVolume, environment.storage)
@@ -134,7 +136,7 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         ? createMode(graph)
         : isAudioMode
             ? createAudioElementMode(graph, environment, { addAudioElementsToDom: options.addAudioElementsToDom, crossOrigin: options.crossOrigin })
-            : createBufferMode(graph, createXhrLoader(environment, options.crossOrigin))
+            : createBufferMode(graph, isFetchMode ? createFetchLoader(environment, options.crossOrigin) : createXhrLoader(environment, options.crossOrigin))
 
     let queue: Queue<SoundRecord> = createQueue()
     const views = new Map<SoundRecord, SoundView>()

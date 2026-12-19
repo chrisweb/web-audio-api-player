@@ -6,7 +6,7 @@ import { abortReason, throwIfAborted } from './abort.ts'
 
 // loads a whole file with fetch (PLAYER_MODE_FETCH): the progress comes from reading the body
 // stream and counting its bytes against Content-Length, without a body stream or a usable
-// length the file arrives in one piece through arrayBuffer(), without progress
+// length the file arrives in one piece through arrayBuffer(), the progress only at the end
 export function createFetchLoader(environment: Pick<Environment, 'fetch'>, crossOrigin: CrossOrigin): Loader {
     const credentials: RequestCredentials = crossOrigin === 'use-credentials' ? 'include' : 'same-origin'
     return async (url, signal, onProgress) => {
@@ -27,11 +27,14 @@ export function createFetchLoader(environment: Pick<Environment, 'fetch'>, cross
         }
         const total = Number(response.headers.get('Content-Length'))
         if (response.body === null || !(total > 0)) {
+            let whole: ArrayBuffer
             try {
-                return await response.arrayBuffer()
+                whole = await response.arrayBuffer()
             } catch (error) {
                 return fail(error, 'the connection broke')
             }
+            onProgress(100, whole.byteLength, whole.byteLength)
+            return whole
         }
         // a loop over read(), not for await: Safari can't iterate streams
         const reader = response.body.getReader()

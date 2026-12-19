@@ -42,7 +42,29 @@ test('loads an array buffer and reports the progress', async () => {
     xhr.response = buffer
     xhr.onload?.()
     assert.equal(await loading, buffer)
-    assert.deepEqual(progress, [[25, 100, 25]])
+    // the load ends at 100%, also when the last progress event didn't
+    assert.deepEqual(progress, [[25, 100, 25], [100, 4, 4]])
+})
+
+test('a load without progress events still ends at 100% (Firefox, fast loads)', async () => {
+    const progress: number[][] = []
+    const loading = createXhrLoader(environment, 'anonymous')('/a.wav', new AbortController().signal, (...args) => progress.push(args))
+    const xhr = FakeXhr.last as FakeXhr
+    xhr.status = 200
+    xhr.response = new ArrayBuffer(8)
+    xhr.onload?.()
+    await loading
+    assert.deepEqual(progress, [[100, 8, 8]])
+    // a last progress event at 100% needs no second one
+    const complete: number[][] = []
+    const loadingComplete = createXhrLoader(environment, 'anonymous')('/b.wav', new AbortController().signal, (...args) => complete.push(args))
+    const second = FakeXhr.last as FakeXhr
+    second.onprogress?.({ lengthComputable: true, loaded: 8, total: 8 })
+    second.status = 200
+    second.response = new ArrayBuffer(8)
+    second.onload?.()
+    await loadingComplete
+    assert.deepEqual(complete, [[100, 8, 8]])
 })
 
 test('use-credentials sends cookies', () => {

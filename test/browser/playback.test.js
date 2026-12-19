@@ -84,7 +84,7 @@ for (const browserName of browserNames()) {
                     assert.deepEqual(errors, [])
                 })
 
-                if (mode === 'player_mode_ajax') {
+                if (mode !== 'player_mode_audio') {
                     test(`plays a sound given as arrayBuffer [${mode}]`, async () => {
                         const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
                             const { createPlayer } = await import('/player.js')
@@ -95,6 +95,23 @@ for (const browserName of browserNames()) {
                         }, mode)
                         assert.equal(r.state, PLAYING)
                         assert.ok(near(r.t, 0.5) && near(r.real, 0.5), JSON.stringify(r))
+                        assert.deepEqual(errors, [])
+                    })
+                }
+
+                if (mode !== 'player_mode_audio') {
+                    test(`the loading progress of a buffer mode reaches 100% [${mode}]`, async () => {
+                        const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
+                            const { createPlayer } = await import('/player.js')
+                            const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
+                            const progress = []
+                            const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(3), codec: 'wav' }, onLoading: (...args) => progress.push(args) } })
+                            await p.play()
+                            return { last: progress[progress.length - 1], loadingProgress: s.loadingProgress }
+                        }, mode)
+                        assert.equal(r.last?.[0], 100, JSON.stringify(r))
+                        assert.equal(r.last?.[2], r.last?.[1], JSON.stringify(r))
+                        assert.equal(r.loadingProgress, 100)
                         assert.deepEqual(errors, [])
                     })
                 }
@@ -206,7 +223,7 @@ for (const browserName of browserNames()) {
                     assert.equal(r.state, PLAYING)
                     // the sound that was still loading must not start too (two songs at once)
                     assert.equal(r.s1.state, STOPPED)
-                    if (mode === 'player_mode_ajax') {
+                    if (mode !== 'player_mode_audio') {
                         assert.equal(r.starts, 1, 'only one AudioBufferSourceNode may have started')
                     }
                     assert.deepEqual(errors, [])
