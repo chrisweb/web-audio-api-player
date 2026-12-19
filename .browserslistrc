@@ -23,3 +23,7 @@ ios_saf >= 12.2
 samsung >= 10
 opera >= 58
 android >= 71
+# Android browsers built on Chromium versions with all of the above
+op_mob >= 50
+and_uc >= 15.5
+and_qq >= 14.9

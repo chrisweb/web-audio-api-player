@@ -46,7 +46,8 @@
         "test-example": "npm run build && npm run example-build && node --test --test-timeout=600000 \"test/example/*.test.js\"",
         "test-unit": "node --test \"test/unit/**/*.test.ts\"",
         "test-coverage": "c8 --100 --all --include \"src/**\" --exclude \"src/**/types.ts\" --reporter text --reporter lcov npm run test-unit",
-        "check-build": "es-check es2017 dist/index.js dist/index.min.js --module"
+        "check-build": "es-check es2017 dist/index.js dist/index.min.js --module",
+        "support": "node scripts/support-report.mjs"
     },
     "devDependencies": {
         "@eslint/js": "10.0.1",
@@ -55,7 +56,9 @@
         "@rollup/plugin-terser": "1.1.0",
         "@rollup/plugin-typescript": "12.4.0",
         "@types/node": "26.6.12",
+        "browserslist": "4.29.6",
         "c8": "12.0.0",
+        "caniuse-lite": "1.0.30001835",
         "es-check": "9.9.2",
         "eslint": "10.17.0",
         "eslint-plugin-compat": "7.0.2",

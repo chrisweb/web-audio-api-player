@@ -37,6 +37,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
+      # the 0.05% browser support rule still matches the code (fails after a caniuse-lite bump that changes a decision)
+      - run: npm run support
       - name: Install the Playwright browsers
         run: npx playwright install --with-deps ${{ matrix.os == 'ubuntu-latest' && 'chromium firefox' || 'chromium' }}
       - name: Start a virtual audio output device
