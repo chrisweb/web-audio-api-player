@@ -32,16 +32,6 @@ export default defineConfig([
                 ...Object.fromEntries(Object.keys(globals.node).map((key) => [key, 'off'])),
             },
         },
-        rules: {
-            '@typescript-eslint/naming-convention': ['warn', {
-                selector: 'interface',
-                format: ['PascalCase'],
-                custom: {
-                    regex: '^I[A-Z]',
-                    match: true,
-                },
-            }],
-        },
     },
     {
         // tests and configuration files run in Node, not in the browser
