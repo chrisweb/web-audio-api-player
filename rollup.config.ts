@@ -2,8 +2,12 @@ import pkg from './package.json' with { type: 'json' }
 import typescript from '@rollup/plugin-typescript'
 import { nodeResolve } from '@rollup/plugin-node-resolve'
 import terser from '@rollup/plugin-terser'
+import { dts } from 'rollup-plugin-dts'
 
-export default {
+// until the 6.0 core replaces it, the bundle is built from the 5.x player with its own settings
+const TSCONFIG = './tsconfig.legacy.json'
+
+export default [{
     input: 'src/index.ts',
     output: [
         {
@@ -36,10 +40,11 @@ export default {
             extensions: ['.ts', '.js']
         }),
         typescript({
+            tsconfig: TSCONFIG,
             compilerOptions: {
                 rootDir: './src',
-                declaration: true,
-                declarationDir: './dist',
+                // the types get bundled into a single dist/index.d.ts, see below
+                declaration: false,
                 sourceMap: true
             },
             // resolve include / exclude against the project root, not rootDir
@@ -48,4 +53,14 @@ export default {
             exclude: ['node_modules', 'dist', 'examples']
         })
     ],
-}
+}, {
+    // a single declaration file without relative imports, works with old typescript versions too
+    input: 'src/index.ts',
+    output: {
+        file: 'dist/index.d.ts',
+        format: 'es',
+    },
+    plugins: [
+        dts({ tsconfig: TSCONFIG }),
+    ],
+}]

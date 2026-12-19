@@ -1,31 +1,38 @@
 {
     "compilerOptions": {
-        "declaration": true,
-        "strict": false,
-        "experimentalDecorators": true,
-        "emitDecoratorMetadata": true,
+        "strict": true,
         "module": "esnext",
         "target": "es2020",
         "moduleResolution": "bundler",
+        // the sources and the unit tests import .ts files, node runs the tests without a build
+        "allowImportingTsExtensions": true,
+        "rewriteRelativeImportExtensions": true,
+        "erasableSyntaxOnly": true,
         "esModuleInterop": true,
         "noImplicitReturns": true,
-        "noImplicitAny": true,
         "noImplicitOverride": true,
         "noFallthroughCasesInSwitch": true,
-        "declarationDir": "dist",
-        "skipDefaultLibCheck": true,
         "resolveJsonModule": true,
-        "allowSyntheticDefaultImports": true,
         "skipLibCheck": true,
+        "types": [
+            "node"
+        ],
         "lib": [
             "es2020",
             "es2022.error",
-            "dom"
-        ],
+            "dom",
+            "dom.iterable"
+        ]
     },
+    "include": [
+        "src",
+        "test/unit",
+        "test/types",
+        "rollup.config.ts"
+    ],
+    // the 5.x player, checked by tsconfig.legacy.json until the 6.0 core replaces it
     "exclude": [
-        "node_modules",
-        "examples",
-        "dist"
+        "src/library",
+        "src/index.ts"
     ]
 }

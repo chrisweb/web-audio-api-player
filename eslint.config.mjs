@@ -13,6 +13,8 @@ export default defineConfig([
             '**/scripts',
             '**/package.json',
             '**/package-lock.json',
+            // generated coverage report
+            'coverage/',
             // local, git-ignored folders: plans and the agent workspace
             'plans/',
             '.superpowers/',
@@ -44,7 +46,7 @@ export default defineConfig([
     {
         // tests and configuration files run in Node, not in the browser
         name: 'project/node',
-        files: ['test/**/*.js', 'eslint.config.mjs'],
+        files: ['test/**/*.js', 'test/**/*.ts', 'eslint.config.mjs'],
         languageOptions: {
             globals: globals.node,
         },

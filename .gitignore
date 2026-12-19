@@ -9,3 +9,4 @@ logs
 .rpt2_cache
 # plans (design docs and implementation plans, kept local)
 plans/
+coverage/
