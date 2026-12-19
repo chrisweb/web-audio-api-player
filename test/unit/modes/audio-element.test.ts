@@ -1,0 +1,271 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createAudioElementMode } from '../../../src/modes/audio-element.ts'
+import { createAudioGraph } from '../../../src/audio-graph.ts'
+import { browserEnvironment } from '../../../src/environment.ts'
+import { createSoundRecord } from '../../../src/sound.ts'
+import type { SoundAttributes } from '../../../src/types.ts'
+import { installBrowser } from '../helpers/browser.ts'
+
+type PlayBehaviour = () => Promise<void>
+
+async function setup(modeOptions: { addAudioElementsToDom?: boolean, crossOrigin?: 'anonymous' | 'use-credentials' } = {}) {
+    const browser = installBrowser()
+    const environment = browserEnvironment(browser.globals)
+    const graph = createAudioGraph(environment, { gain: 1, volumeTransitionTime: 100 })
+    const context = await graph.getContext()
+    const connections: string[] = []
+    let sourceNode: MediaElementAudioSourceNode | null = null
+    const createMediaElementSource = context.createMediaElementSource.bind(context)
+    context.createMediaElementSource = (element: HTMLMediaElement) => {
+        const node = createMediaElementSource(element)
+        node.connect = ((destination: AudioNode) => { connections.push(`connect ${gainName(destination)}`); return destination }) as typeof node.connect
+        node.disconnect = ((destination?: AudioNode) => { connections.push(`disconnect ${destination === undefined ? 'all' : gainName(destination)}`) }) as typeof node.disconnect
+        sourceNode = node
+        return node
+    }
+    const gainNames = new Map<AudioNode, string>()
+    const gainName = (node: AudioNode) => gainNames.get(node) ?? 'unknown'
+    const createGain = context.createGain.bind(context)
+    let gainCount = 0
+    context.createGain = () => { const gain = createGain(); gainNames.set(gain, `gain${gainCount++}`); return gain }
+    let element: HTMLAudioElement | null = null
+    let playBehaviour: PlayBehaviour = () => Promise.resolve()
+    let duration = Number.NaN
+    let buffered: [number, number][] = []
+    const loads: string[] = []
+    const createAudioElement = environment.createAudioElement
+    const testEnvironment = {
+        ...environment,
+        createAudioElement: () => {
+            const created = createAudioElement()
+            created.play = () => playBehaviour()
+            created.load = () => { loads.push(created.src) }
+            Object.defineProperty(created, 'duration', { get: () => duration })
+            Object.defineProperty(created, 'buffered', { get: () => ({ length: buffered.length, start: (i: number) => buffered[i]?.[0], end: (i: number) => buffered[i]?.[1] }) })
+            let currentTime = 0
+            Object.defineProperty(created, 'currentTime', { get: () => currentTime, set: (value: number) => { currentTime = value } })
+            element = created
+            return created
+        },
+    }
+    const mode = createAudioElementMode(graph, testEnvironment, { addAudioElementsToDom: modeOptions.addAudioElementsToDom ?? false, crossOrigin: modeOptions.crossOrigin ?? 'anonymous' })
+    return {
+        mode, graph, browser, connections, loads,
+        get element() { return element as HTMLAudioElement },
+        get sourceNode() { return sourceNode },
+        fire: (type: string) => element?.dispatchEvent(new browser.window.Event(type) as unknown as Event),
+        setPlay: (behaviour: PlayBehaviour) => { playBehaviour = behaviour },
+        setDuration: (seconds: number) => { duration = seconds },
+        setBuffered: (ranges: [number, number][]) => { buffered = ranges },
+        sound: (id: string, attributes: SoundAttributes = {}) => {
+            const record = createSoundRecord({ id, ...attributes }, () => id)
+            record.url = `/${id}.mp3`
+            return record
+        },
+        restore: async () => { mode.dispose(); await graph.dispose(); await browser.restore() },
+    }
+}
+
+const signal = () => new AbortController().signal
+const domError = (name: string) => new browserDomException(name)
+class browserDomException extends Error { constructor(name: string) { super(name); this.name = name } }
+
+async function loaded(t: Awaited<ReturnType<typeof setup>>, id: string, attributes: SoundAttributes = {}) {
+    const sound = t.sound(id, attributes)
+    const loading = t.mode.load(sound, signal(), () => {})
+    t.fire('canplaythrough')
+    await loading
+    return sound
+}
+
+test('load sets the source, waits for canplaythrough and reports the progress', async () => {
+    const t = await setup({ crossOrigin: 'use-credentials' })
+    const sound = t.sound('a')
+    const progress: number[][] = []
+    const loading = t.mode.load(sound, signal(), (...args) => progress.push(args))
+    assert.equal(t.mode.isLoaded(sound), false)
+    assert.equal(t.element.crossOrigin, 'use-credentials')
+    assert.equal(t.element.id, 'web-audio-api-player')
+    assert.equal(sound.audioElement, t.element)
+    assert.ok(t.loads[0]?.endsWith('/a.mp3'))
+    t.fire('progress')
+    t.setDuration(10)
+    t.setBuffered([[0, 2.5]])
+    t.fire('progress')
+    t.fire('canplaythrough')
+    await loading
+    assert.deepEqual(progress, [[25, 10, 2.5]])
+    assert.equal(sound.loadingProgress, 25)
+    assert.equal(sound.duration, 10)
+    assert.equal(t.mode.isLoaded(sound), true)
+    await t.restore()
+})
+
+test('a duration set manually stays, also for the progress', async () => {
+    const t = await setup()
+    const sound = t.sound('a', { duration: 20 })
+    const progress: number[][] = []
+    const loading = t.mode.load(sound, signal(), (...args) => progress.push(args))
+    t.setDuration(10)
+    t.setBuffered([[0, 5]])
+    t.fire('progress')
+    t.fire('canplaythrough')
+    await loading
+    assert.equal(sound.duration, 20)
+    assert.deepEqual(progress, [[25, 20, 5]])
+    await t.restore()
+})
+
+test('an element error rejects with load_failed', async () => {
+    const t = await setup()
+    const loading = t.mode.load(t.sound('a'), signal(), () => {})
+    t.fire('error')
+    await assert.rejects(loading, { name: 'PlayerError', code: 'load_failed', soundId: 'a' })
+    await t.restore()
+})
+
+test('an aborted load rejects with an AbortError and ignores later events', async () => {
+    const t = await setup()
+    const controller = new AbortController()
+    const sound = t.sound('a')
+    const loading = t.mode.load(sound, controller.signal, () => {})
+    controller.abort()
+    await assert.rejects(loading, { name: 'AbortError' })
+    t.fire('canplaythrough')
+    assert.equal(t.mode.isLoaded(sound), false)
+    const aborted = new AbortController()
+    aborted.abort()
+    await assert.rejects(t.mode.load(t.sound('b'), aborted.signal, () => {}), { name: 'AbortError' })
+    await t.restore()
+})
+
+test('a sound without url has no source', async () => {
+    const t = await setup()
+    const sound = t.sound('a')
+    sound.url = null
+    await assert.rejects(t.mode.load(sound, signal(), () => {}), { name: 'PlayerError', code: 'no_supported_source' })
+    await t.restore()
+})
+
+test('start connects the shared source to the sound, positions, pause', async () => {
+    const t = await setup()
+    const sound = await loaded(t, 'a', { loop: true, gain: 0.5 })
+    assert.equal(await t.mode.start(sound, 3, () => {}), true)
+    assert.deepEqual(t.connections, ['connect gain1'])
+    assert.equal(t.element.currentTime, 3)
+    assert.equal(t.element.loop, true)
+    t.element.currentTime = 4.25
+    assert.equal(t.mode.getPosition(sound), 4.25)
+    assert.equal(t.mode.pause(sound), 4.25)
+    const notLoaded = t.sound('b')
+    notLoaded.position = 7
+    assert.equal(t.mode.getPosition(notLoaded), 7)
+    assert.equal(t.mode.pause(notLoaded), 7)
+    await t.restore()
+})
+
+test('play() errors: AbortError resolves false, NotAllowedError and others reject', async () => {
+    const t = await setup()
+    const sound = await loaded(t, 'a')
+    t.setPlay(() => Promise.reject(domError('AbortError')))
+    assert.equal(await t.mode.start(sound, 0, () => {}), false)
+    t.setPlay(() => Promise.reject(domError('NotAllowedError')))
+    await assert.rejects(t.mode.start(sound, 0, () => {}), { name: 'PlayerError', code: 'play_not_allowed', soundId: 'a' })
+    t.setPlay(() => Promise.reject(domError('NotSupportedError')))
+    await assert.rejects(t.mode.start(sound, 0, () => {}), { name: 'PlayerError', code: 'load_failed' })
+    t.setPlay(() => Promise.reject('not an error object'))
+    await assert.rejects(t.mode.start(sound, 0, () => {}), { name: 'PlayerError', code: 'load_failed' })
+    await t.restore()
+})
+
+test('a pause while play() is pending wins, also when play() resolves (Firefox)', async () => {
+    const t = await setup()
+    const sound = await loaded(t, 'a')
+    let resolvePlay = () => {}
+    t.setPlay(() => new Promise<void>((resolve) => { resolvePlay = resolve }))
+    const starting = t.mode.start(sound, 0, () => {})
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    t.mode.pause(sound)
+    resolvePlay()
+    assert.equal(await starting, false)
+    await t.restore()
+})
+
+test('a stop during the start awaits wins before play() gets called', async () => {
+    const t = await setup()
+    const sound = await loaded(t, 'a')
+    let plays = 0
+    t.setPlay(() => { plays += 1; return Promise.resolve() })
+    const starting = t.mode.start(sound, 0, () => {})
+    t.mode.stop(sound)
+    assert.equal(await starting, false)
+    assert.equal(plays, 0)
+    await t.restore()
+})
+
+test('only the end of the playing sound calls onEnded', async () => {
+    const t = await setup()
+    const sound = await loaded(t, 'a')
+    let endings = 0
+    await t.mode.start(sound, 0, () => { endings += 1 })
+    t.fire('ended')
+    t.fire('ended')
+    assert.equal(endings, 1)
+    await t.mode.start(sound, 0, () => { endings += 1 })
+    t.mode.pause(sound)
+    t.fire('ended')
+    assert.equal(endings, 1)
+    await t.restore()
+})
+
+test('switching sounds only removes the connection to the previous sound', async () => {
+    const t = await setup()
+    const first = await loaded(t, 'a')
+    await t.mode.start(first, 0, () => {})
+    t.mode.stop(first)
+    const second = await loaded(t, 'b')
+    await t.mode.start(second, 0, () => {})
+    await t.mode.start(second, 1, () => {})
+    assert.deepEqual(t.connections, ['connect gain1', 'disconnect gain1', 'connect gain2'])
+    await t.restore()
+})
+
+test('seek, applySettings and stop of sounds that are or are not on the element', async () => {
+    const t = await setup()
+    const sound = await loaded(t, 'a')
+    await t.mode.start(sound, 0, () => {})
+    await t.mode.seek(sound, 2)
+    assert.equal(t.element.currentTime, 2)
+    sound.loop = true
+    sound.gain = 0.2
+    t.mode.applySettings(sound)
+    assert.equal(t.element.loop, true)
+    const other = t.sound('b')
+    await t.mode.seek(other, 5)
+    t.mode.applySettings(other)
+    t.mode.stop(other)
+    assert.equal(t.element.currentTime, 2)
+    await t.restore()
+})
+
+test('the element goes into the document when asked, unlock creates it, dispose removes it', async () => {
+    const t = await setup({ addAudioElementsToDom: true })
+    t.mode.unlock?.()
+    const element = t.element
+    assert.equal(element.parentNode, t.browser.window.document.body as unknown as Node)
+    t.mode.unlock?.()
+    assert.equal(t.element, element)
+    const sound = await loaded(t, 'a')
+    await t.mode.start(sound, 0, () => {})
+    t.mode.dispose()
+    assert.equal(element.parentNode, null)
+    assert.ok(t.connections.includes('disconnect all'))
+    await t.restore()
+})
+
+test('dispose without an element does nothing', async () => {
+    const t = await setup()
+    t.mode.dispose()
+    await t.restore()
+})
