@@ -27,12 +27,6 @@
     "include": [
         "src",
         "test/unit",
-        "test/types",
-        "rollup.config.ts"
-    ],
-    // the 5.x player, checked by tsconfig.legacy.json until the 6.0 core replaces it
-    "exclude": [
-        "src/library",
-        "src/index.ts"
+        "test/types"
     ]
 }

@@ -4,8 +4,8 @@ import { nodeResolve } from '@rollup/plugin-node-resolve'
 import terser from '@rollup/plugin-terser'
 import { dts } from 'rollup-plugin-dts'
 
-// until the 6.0 core replaces it, the bundle is built from the 5.x player with its own settings
-const TSCONFIG = './tsconfig.legacy.json'
+// only the sources (tsconfig.json also covers the tests)
+const TSCONFIG = './tsconfig.build.json'
 
 export default [{
     input: 'src/index.ts',

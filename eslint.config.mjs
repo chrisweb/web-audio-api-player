@@ -36,7 +36,7 @@ export default defineConfig([
     {
         // tests and configuration files run in Node, not in the browser
         name: 'project/node',
-        files: ['test/**/*.js', 'test/**/*.ts', 'eslint.config.mjs'],
+        files: ['test/**/*.js', 'test/**/*.ts', 'eslint.config.mjs', 'rollup.config.mjs'],
         languageOptions: {
             globals: globals.node,
         },

@@ -1,317 +1,160 @@
-declare const SOUND_STATE_STOPPED = "sound_state_stopped";
-declare const SOUND_STATE_PAUSED = "sound_state_paused";
-declare const SOUND_STATE_PLAYING = "sound_state_playing";
-declare const SOUND_STATE_SEEKING = "sound_state_seeking";
-type typeSoundStates = typeof SOUND_STATE_STOPPED | typeof SOUND_STATE_PAUSED | typeof SOUND_STATE_PLAYING | typeof SOUND_STATE_SEEKING;
-interface IOnProgress {
-    (playingPercentage: number, duration: number, playTime: number): void;
-}
-interface IOnEnded {
-    (willPlayNext: boolean): void;
-}
-interface IOnStarted {
-    (playTimeOffset: number): void;
-}
-interface IOnPaused {
-    (playTime: number): void;
-}
-interface IOnResumed {
-    (playTime: number): void;
-}
-interface IOnStopped {
-    (playTime: number): void;
-}
-interface IOnSeeking {
-    (seekingPercentage: number, duration: number, playTime: number): void;
-}
-interface ISoundSource {
-    url: string;
-    codec?: string;
-    isPreferred?: boolean;
-}
-interface ISoundAttributes {
-    source?: (ISoundSource)[] | ISoundSource;
-    id?: number | string;
-    loop?: boolean;
-    audioBuffer?: AudioBuffer;
-    arrayBuffer?: ArrayBuffer;
-    duration?: number;
-    seekPercentage?: number;
-    onLoading?: IOnProgress;
-    onPlaying?: IOnProgress;
-    onEnded?: IOnEnded;
-    onStarted?: IOnStarted;
-    onStopped?: IOnStopped;
-    onPaused?: IOnPaused;
-    onResumed?: IOnResumed;
-    onSeeking?: IOnSeeking;
-}
-interface ISound extends ISoundAttributes, ISoundSource {
-    sourceNode: AudioBufferSourceNode | MediaElementAudioSourceNode;
-    gainNode: GainNode;
-    isReadyToPLay: boolean;
-    isBuffered: boolean;
-    isBuffering: boolean;
-    audioElement: HTMLAudioElement;
-    audioBufferDate: Date;
-    playTimeOffset: number;
-    startTime: number;
-    playTime: number;
-    playedTimePercentage: number;
-    state: typeSoundStates;
-    loadingProgress: number;
-    firstTimePlayed: boolean;
-    isConnectToPlayerGain: boolean;
-    durationSetManually: boolean;
-    elapsedPlayTime: number;
-    getCurrentTime(): number;
-    getDuration(): number;
-    setDuration(duration: number): void;
-    setLoop(loop: boolean): void;
-    getLoop(): boolean;
-}
-declare class PlayerSound implements ISound {
-    static readonly SOUND_STATE_STOPPED = "sound_state_stopped";
-    static readonly SOUND_STATE_PAUSED = "sound_state_paused";
-    static readonly SOUND_STATE_PLAYING = "sound_state_playing";
-    static readonly SOUND_STATE_SEEKING = "sound_state_seeking";
-    source: (ISoundSource)[] | ISoundSource;
-    url: string;
-    codec: string;
-    id: number | string;
-    loop: boolean;
-    sourceNode: AudioBufferSourceNode | MediaElementAudioSourceNode;
-    gainNode: GainNode;
-    isReadyToPLay: boolean;
-    isBuffered: boolean;
-    isBuffering: boolean;
-    audioElement: HTMLAudioElement;
-    audioBuffer: AudioBuffer;
-    arrayBuffer: ArrayBuffer;
-    audioBufferDate: Date;
-    playTimeOffset: number;
-    startTime: number;
-    playTime: number;
-    playedTimePercentage: number;
-    state: typeSoundStates;
-    loadingProgress: number;
-    duration: number;
-    durationSetManually: boolean;
-    firstTimePlayed: boolean;
-    isConnectToPlayerGain: boolean;
-    elapsedPlayTime: number;
-    seekPercentage: number;
-    onLoading: IOnProgress;
-    onPlaying: IOnProgress;
-    onEnded: IOnEnded;
-    onStarted: IOnStarted;
-    onStopped: IOnStopped;
-    onPaused: IOnPaused;
-    onResumed: IOnResumed;
-    onSeeking?: IOnSeeking;
-    constructor(soundAttributes: ISoundAttributes);
-    getCurrentTime(): number;
-    getDuration(): number;
-    setDuration(duration: number): void;
-    setLoop(loop: boolean): void;
-    getLoop(): boolean;
-    protected _generateSoundId(): string;
-}
-
-type OnEndedCallbackType = (event: Event) => void;
-interface IAudioOptions {
-    audioContext: AudioContext;
-    unlockAudioOnFirstUserInteraction: boolean;
-    volume: number;
-    persistVolume: boolean;
-    loadPlayerMode: string;
-    addAudioElementsToDom: boolean;
-    volumeTransitionTime: number;
-}
-interface IAudioNodes {
-    gainNode: GainNode;
-    pannerNode?: PannerNode;
-    stereoPannerNode?: StereoPannerNode;
-    delayNode?: DelayNode;
-    scriptProcessorNode?: ScriptProcessorNode;
-    analyserNode?: AnalyserNode;
-    biquadFilterNode?: BiquadFilterNode;
-    channelMergeNode?: ChannelMergerNode;
-    channelSplitterNode?: ChannelSplitterNode;
-    convolverNode?: ConvolverNode;
-    dynamicCompressorNode?: DynamicsCompressorNode;
-    oscillatorNode?: OscillatorNode;
-    waveShaperNode?: WaveShaperNode;
-}
-declare class PlayerAudio {
-    protected _options: IAudioOptions;
-    protected _audioContext: AudioContext;
-    protected _volume: number;
-    protected _audioNodes: IAudioNodes;
-    protected _audioElement: HTMLAudioElement;
-    protected _mediaElementAudioSourceNode: MediaElementAudioSourceNode;
-    protected _isAudioUnlocked: boolean;
-    protected _isAudioUnlocking: boolean;
-    protected _unlockAudioListener: () => Promise<void>;
-    constructor(options: IAudioOptions);
-    protected _initialize(): void;
-    getAudioNodes(): IAudioNodes;
-    decodeAudio(arrayBuffer: ArrayBuffer): Promise<AudioBuffer>;
-    protected _createAudioContext(): Promise<void>;
-    protected _addFirstUserInteractionEventListeners(): void;
-    protected _removeFirstUserInteractionEventListeners(): void;
-    unlockAudio(): Promise<void>;
-    protected _createAudioElementAndSource(): Promise<void>;
-    protected _createAudioElement(forceCreate?: boolean): Promise<void>;
-    getAudioElement(): Promise<HTMLAudioElement>;
-    getAudioContext(): Promise<AudioContext>;
-    unfreezeAudioContext(): Promise<void>;
-    freezeAudioContext(): Promise<void>;
-    isAudioContextFrozen(): boolean;
-    detectAudioContextSupport(): boolean;
-    detectAudioElementSupport(): boolean;
-    protected _createAudioBufferSourceNode(): Promise<AudioBufferSourceNode>;
-    protected _createMediaElementAudioSourceNode(): Promise<void>;
-    protected _destroyMediaElementAudioSourceNode(): void;
-    protected _destroyAudioBufferSourceNode(): void;
-    protected _destroyAudioContext(): Promise<void>;
-    shutDown(songsQueue: ISound[]): Promise<void>;
-    protected _getPlayerGainNode(): Promise<GainNode>;
-    protected _disconnectPlayerGainNode(): void;
-    connectSound(sound: ISound, onEndedCallback: OnEndedCallbackType): Promise<void>;
-    disconnectSound(sound: ISound): Promise<void>;
-    protected _changePlayerGainValue(gainValue: number): Promise<void>;
-    setVolume(volume: number, forceUpdateUserVolume?: boolean): Promise<number>;
-    getVolume(): number;
-    protected _initializeVolume(gainNode: GainNode): void;
-}
-
 declare const PLAYER_MODE_AUDIO = "player_mode_audio";
 declare const PLAYER_MODE_AJAX = "player_mode_ajax";
 declare const PLAYER_MODE_FETCH = "player_mode_fetch";
 declare const WHERE_IN_QUEUE_AT_START = "prepend";
 declare const WHERE_IN_QUEUE_AT_END = "append";
+declare const PLAY_SOUND_NEXT = "next";
+declare const PLAY_SOUND_PREVIOUS = "previous";
+declare const PLAY_SOUND_FIRST = "first";
+declare const PLAY_SOUND_LAST = "last";
 declare const AFTER_LOADING_SEEK = "after_loading_seek";
 declare const AFTER_LOADING_PLAY = "after_loading_play";
 declare const VISIBILITY_HIDDEN_ACTION_MUTE = "visibility_hidden_action_mute";
 declare const VISIBILITY_HIDDEN_ACTION_PAUSE = "visibility_hidden_action_pause";
-type typePlayerMode = typeof PLAYER_MODE_AUDIO | typeof PLAYER_MODE_AJAX | typeof PLAYER_MODE_FETCH;
-type typeWhereInQueue = typeof WHERE_IN_QUEUE_AT_START | typeof WHERE_IN_QUEUE_AT_END;
-type typeAfterLoadingAction = typeof AFTER_LOADING_SEEK | typeof AFTER_LOADING_PLAY;
-type typeVisibilityHiddenAction = typeof VISIBILITY_HIDDEN_ACTION_MUTE | typeof VISIBILITY_HIDDEN_ACTION_PAUSE;
-interface ICoreOptions {
+declare const SOUND_STATE_STOPPED = "sound_state_stopped";
+declare const SOUND_STATE_LOADING = "sound_state_loading";
+declare const SOUND_STATE_PLAYING = "sound_state_playing";
+declare const SOUND_STATE_PAUSED = "sound_state_paused";
+declare const SOUND_STATE_SEEKING = "sound_state_seeking";
+
+type PlayerErrorCode = 'not_supported' | 'no_supported_source' | 'unknown_codec' | 'load_failed' | 'decode_failed' | 'play_not_allowed' | 'invalid_argument' | 'disconnected';
+interface PlayerErrorOptions {
+    soundId?: SoundId;
+    cause?: unknown;
+}
+declare class PlayerError extends Error {
+    readonly code: PlayerErrorCode;
+    readonly soundId: SoundId | null;
+    constructor(code: PlayerErrorCode, message: string, options?: PlayerErrorOptions);
+}
+
+type SoundId = string | number;
+type PlayerMode = typeof PLAYER_MODE_AUDIO | typeof PLAYER_MODE_AJAX | typeof PLAYER_MODE_FETCH;
+type VisibilityHiddenAction = typeof VISIBILITY_HIDDEN_ACTION_MUTE | typeof VISIBILITY_HIDDEN_ACTION_PAUSE;
+type WhereInQueue = typeof WHERE_IN_QUEUE_AT_START | typeof WHERE_IN_QUEUE_AT_END;
+type AfterLoadingAction = typeof AFTER_LOADING_SEEK | typeof AFTER_LOADING_PLAY;
+type WhichSound = SoundId | typeof PLAY_SOUND_NEXT | typeof PLAY_SOUND_PREVIOUS | typeof PLAY_SOUND_FIRST | typeof PLAY_SOUND_LAST;
+type SoundState = typeof SOUND_STATE_STOPPED | typeof SOUND_STATE_LOADING | typeof SOUND_STATE_PLAYING | typeof SOUND_STATE_PAUSED | typeof SOUND_STATE_SEEKING;
+type CrossOrigin = 'anonymous' | 'use-credentials';
+type OnLoadingCallback = (loadingPercentage: number, total: number, loaded: number) => void;
+type OnPlayingCallback = (playingPercentage: number, duration: number, playTime: number) => void;
+type OnSeekingCallback = (seekingPercentage: number, duration: number, playTime: number) => void;
+type OnStartedCallback = (playTimeOffset: number) => void;
+type OnPausedCallback = (playTime: number) => void;
+type OnResumedCallback = (playTime: number) => void;
+type OnStoppedCallback = (playTime: number) => void;
+type OnEndedCallback = (willPlayNext: boolean) => void;
+type OnErrorCallback = (error: PlayerError) => void;
+type OnVolumeChangeCallback = (volume: number, isMuted: boolean) => void;
+type OnCurrentSoundChangeCallback = (sound: SoundView | null, previousSound: SoundView | null) => void;
+type OnQueueChangeCallback = (queue: readonly SoundView[]) => void;
+interface PlayerOptions {
     volume?: number;
     loopQueue?: boolean;
-    loopSong?: boolean;
     soundsBaseUrl?: string;
     playingProgressIntervalTime?: number;
     playNextOnEnded?: boolean;
     stopOnReset?: boolean;
     visibilityWatch?: boolean;
-    visibilityHiddenAction?: typeVisibilityHiddenAction;
+    visibilityHiddenAction?: VisibilityHiddenAction;
     unlockAudioOnFirstUserInteraction?: boolean;
     persistVolume?: boolean;
-    loadPlayerMode?: typePlayerMode;
+    loadPlayerMode?: PlayerMode;
     audioContext?: AudioContext;
     addAudioElementsToDom?: boolean;
     volumeTransitionTime?: number;
+    crossOrigin?: CrossOrigin;
+    onError?: OnErrorCallback;
+    onVolumeChange?: OnVolumeChangeCallback;
+    onCurrentSoundChange?: OnCurrentSoundChangeCallback;
+    onQueueChange?: OnQueueChangeCallback;
 }
-interface ISoundsQueueOptions {
-    soundAttributes: ISoundAttributes;
-    whereInQueue?: typeWhereInQueue;
-}
-interface IPlayOptions {
-    whichSound?: number | string | undefined;
+interface PlayOptions {
+    whichSound?: WhichSound;
     playTimeOffset?: number;
 }
-interface IFindSoundById {
-    soundId: string | number;
+interface SoundsQueueOptions {
+    soundAttributes: SoundAttributes;
+    whereInQueue?: WhereInQueue | {
+        afterSoundId: SoundId;
+    };
 }
-interface IFindBestSourceResponse {
+interface SoundSource {
     url: string;
     codec?: string;
+    isPreferred?: boolean;
 }
-interface IGetSoundFromQueue {
-    whichSound?: string | number;
-    updateIndex?: boolean;
+interface SoundAttributes {
+    source?: SoundSource | SoundSource[];
+    id?: SoundId;
+    loop?: boolean;
+    audioBuffer?: AudioBuffer;
+    arrayBuffer?: ArrayBuffer;
+    duration?: number;
+    seekPercentage?: number;
+    gain?: number;
+    onLoading?: OnLoadingCallback;
+    onPlaying?: OnPlayingCallback;
+    onSeeking?: OnSeekingCallback;
+    onStarted?: OnStartedCallback;
+    onPaused?: OnPausedCallback;
+    onResumed?: OnResumedCallback;
+    onStopped?: OnStoppedCallback;
+    onEnded?: OnEndedCallback;
 }
-declare class PlayerCore {
-    protected _queue: ISound[];
-    protected _currentIndex: number;
-    protected _playerAudio: PlayerAudio;
-    protected _playingProgressRequestId: number;
-    protected _playingProgressPreviousTimestamp: DOMHighResTimeStamp;
-    protected _postMuteVolume: number;
-    protected _postVisibilityHiddenPlaying: boolean;
-    protected _options: ICoreOptions;
-    protected _visibilityChangeListener: () => void;
-    static readonly WHERE_IN_QUEUE_AT_END = "append";
-    static readonly WHERE_IN_QUEUE_AT_START = "prepend";
-    static readonly AFTER_LOADING_SEEK = "after_loading_seek";
-    static readonly AFTER_LOADING_PLAY = "after_loading_play";
-    static readonly PLAY_SOUND_NEXT = "next";
-    static readonly PLAY_SOUND_PREVIOUS = "previous";
-    static readonly PLAY_SOUND_FIRST = "first";
-    static readonly PLAY_SOUND_LAST = "last";
-    static readonly CURRENT_SOUND = "current";
-    static readonly PLAYER_MODE_AUDIO = "player_mode_audio";
-    static readonly PLAYER_MODE_AJAX = "player_mode_ajax";
-    static readonly PLAYER_MODE_FETCH = "player_mode_fetch";
-    static readonly VISIBILITY_HIDDEN_ACTION_MUTE = "visibility_hidden_action_mute";
-    static readonly VISIBILITY_HIDDEN_ACTION_PAUSE = "visibility_hidden_action_pause";
-    constructor(playerOptions?: ICoreOptions);
-    protected _initialize(): void;
-    protected _audioOptions(): IAudioOptions;
-    addSoundToQueue({ soundAttributes, whereInQueue }: ISoundsQueueOptions): ISound;
-    protected _appendSoundToQueue(sound: ISound): void;
-    protected _prependSoundToQueue(sound: ISound): void;
+interface SoundView {
+    readonly id: SoundId;
+    readonly state: SoundState;
+    readonly source: readonly SoundSource[];
+    readonly url: string | null;
+    readonly codec: string | null;
+    readonly duration: number | null;
+    readonly loadingProgress: number;
+    readonly playedTimePercentage: number;
+    readonly loop: boolean;
+    readonly gain: number;
+    readonly audioBuffer: AudioBuffer | null;
+    readonly audioElement: HTMLAudioElement | null;
+    getCurrentTime(): number;
+    getDuration(): number | null;
+    setDuration(duration: number): void;
+    setLoop(loop: boolean): void;
+    getLoop(): boolean;
+    setGain(gain: number): void;
+}
+interface Player {
+    play(options?: PlayOptions): Promise<SoundView | null>;
+    pause(): Promise<SoundView | null>;
+    stop(): Promise<SoundView | null>;
+    next(): Promise<SoundView | null>;
+    previous(): Promise<SoundView | null>;
+    first(): Promise<SoundView | null>;
+    last(): Promise<SoundView | null>;
+    setPosition(percent: number): Promise<void>;
+    setPositionInSeconds(seconds: number): Promise<void>;
+    loadSound(sound: SoundView | SoundId, afterLoadingAction?: AfterLoadingAction): Promise<SoundView>;
+    addSoundToQueue(options: SoundsQueueOptions): SoundView;
+    addSoundsToQueue(options: SoundsQueueOptions[]): SoundView[];
     resetQueue(): Promise<void>;
-    reset(): void;
-    getQueue(): ISound[];
-    setVolume(volume: number): void;
+    getQueue(): readonly SoundView[];
+    getCurrentSound(): SoundView | null;
+    setVolume(volume: number): Promise<number>;
     getVolume(): number;
+    mute(): Promise<void>;
+    unMute(): Promise<void>;
+    isMuted(): boolean;
     setLoopQueue(loopQueue: boolean): void;
     getLoopQueue(): boolean;
-    mute(): void;
-    unMute(): void;
-    isMuted(): boolean;
-    setPosition(soundPositionInPercent: number): Promise<void>;
-    protected _setPosition(sound: ISound): void;
-    setPositionInSeconds(soundPositionInSeconds: number, sound?: ISound): Promise<void>;
-    loadSound(sound: ISound, afterLoadingAction?: typeAfterLoadingAction): Promise<ISound>;
-    protected _loadSoundUsingAudioElement(sound: ISound, afterLoadingAction?: typeAfterLoadingAction): Promise<void>;
-    protected _loadSoundUsingRequest(sound: ISound, afterLoadingAction?: typeAfterLoadingAction): Promise<void>;
-    protected _decodeSound(sound: ISound, afterLoadingAction?: typeAfterLoadingAction): Promise<void>;
-    protected _isCurrentSound(sound: ISound): boolean;
-    play({ whichSound, playTimeOffset }?: IPlayOptions): Promise<ISound>;
-    protected _play(sound: ISound): Promise<void>;
-    protected _playAudioBuffer(sound: ISound): Promise<void>;
-    protected _playMediaElementAudio(sound: ISound): Promise<boolean>;
-    protected _triggerSoundCallbacks(sound: ISound): void;
-    protected _progressTrigger: (sound: ISound, timestamp: DOMHighResTimeStamp) => void;
-    protected _onEnded(event: Event): Promise<void>;
-    protected _getSoundFromQueue({ whichSound, updateIndex }?: IGetSoundFromQueue): ISound;
-    protected _findSoundById({ soundId }: IFindSoundById): [ISound, number];
-    protected _findBestSource(soundSource: (ISoundSource)[] | ISoundSource): IFindBestSourceResponse;
-    protected _checkCodecSupport(codec: string): boolean;
-    protected _checkMimeTypesSupport(mediaMimeTypes: string[]): boolean;
-    pause(): Promise<ISound>;
-    stop(): Promise<ISound>;
-    protected _stop(sound: ISound): Promise<void>;
-    next(): Promise<ISound>;
-    previous(): Promise<ISound>;
-    first(): Promise<ISound>;
-    last(): Promise<ISound>;
     setVisibilityWatch(visibilityWatch: boolean): void;
     getVisibilityWatch(): boolean;
-    setVisibilityHiddenAction(visibilityHiddenAction: typeVisibilityHiddenAction): void;
-    getVisibilityHiddenAction(): typeVisibilityHiddenAction;
-    protected _handleVisibilityChange(): void;
+    setVisibilityHiddenAction(action: VisibilityHiddenAction): void;
+    getVisibilityHiddenAction(): VisibilityHiddenAction;
+    getAudioContext(): Promise<AudioContext>;
     manuallyUnlockAudio(): Promise<void>;
     disconnect(): Promise<void>;
-    getAudioContext(): Promise<AudioContext>;
-    getCurrentSound(): ISound;
 }
 
-export { PlayerCore, PlayerSound };
-export type { ICoreOptions, IPlayOptions, ISound, ISoundAttributes, ISoundsQueueOptions };
+declare function createPlayer(options?: PlayerOptions): Player;
+
+export { AFTER_LOADING_PLAY, AFTER_LOADING_SEEK, PLAYER_MODE_AJAX, PLAYER_MODE_AUDIO, PLAYER_MODE_FETCH, PLAY_SOUND_FIRST, PLAY_SOUND_LAST, PLAY_SOUND_NEXT, PLAY_SOUND_PREVIOUS, PlayerError, SOUND_STATE_LOADING, SOUND_STATE_PAUSED, SOUND_STATE_PLAYING, SOUND_STATE_SEEKING, SOUND_STATE_STOPPED, VISIBILITY_HIDDEN_ACTION_MUTE, VISIBILITY_HIDDEN_ACTION_PAUSE, WHERE_IN_QUEUE_AT_END, WHERE_IN_QUEUE_AT_START, createPlayer };
+export type { AfterLoadingAction, CrossOrigin, OnCurrentSoundChangeCallback, OnEndedCallback, OnErrorCallback, OnLoadingCallback, OnPausedCallback, OnPlayingCallback, OnQueueChangeCallback, OnResumedCallback, OnSeekingCallback, OnStartedCallback, OnStoppedCallback, OnVolumeChangeCallback, PlayOptions, Player, PlayerErrorCode, PlayerMode, PlayerOptions, SoundAttributes, SoundId, SoundSource, SoundState, SoundView, SoundsQueueOptions, VisibilityHiddenAction, WhereInQueue, WhichSound };

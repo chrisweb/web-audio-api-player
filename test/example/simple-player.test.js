@@ -89,9 +89,9 @@ describe('simple player example', () => {
                     await page.route(`${server.url}/client/bootstrap.js`, async (route) => {
                         const response = await route.fetch()
                         const body = await response.text()
-                        const switched = body.replace('loadPlayerMode: PlayerCore.PLAYER_MODE_AUDIO', 'loadPlayerMode: PlayerCore.PLAYER_MODE_AJAX')
+                        const switched = body.replace('loadPlayerMode: PLAYER_MODE_AUDIO', "loadPlayerMode: 'player_mode_ajax'")
                         if (switched === body) {
-                            switchError = 'could not switch the example to ajax mode: "loadPlayerMode: PlayerCore.PLAYER_MODE_AUDIO" not found in client/bootstrap.js'
+                            switchError = 'could not switch the example to ajax mode: "loadPlayerMode: PLAYER_MODE_AUDIO" not found in client/bootstrap.js'
                         }
                         await route.fulfill({ response, body: switched })
                     })
