@@ -21,10 +21,14 @@ const SOUND_STATE_SEEKING = 'sound_state_seeking';
 // the one class of the API, so that users can check errors with instanceof
 class PlayerError extends Error {
     constructor(code, message, options = {}) {
-        super(message, options.cause === undefined ? undefined : { cause: options.cause });
+        var _a;
+        super(message);
         this.name = 'PlayerError';
         this.code = code;
-        this.soundId = options.soundId ?? null;
+        this.soundId = (_a = options.soundId) !== null && _a !== void 0 ? _a : null;
+        if (options.cause !== undefined) {
+            this.cause = options.cause;
+        }
     }
 }
 
@@ -32,14 +36,15 @@ function readStorage(globals) {
     try {
         return globals.localStorage;
     }
-    catch {
+    catch (_a) {
         // privacy settings can block the access to localStorage
         return null;
     }
 }
 function browserEnvironment(globalObject = globalThis) {
+    var _a;
     const globals = globalObject;
-    const AudioContextClass = globals.AudioContext ?? globals.webkitAudioContext;
+    const AudioContextClass = (_a = globals.AudioContext) !== null && _a !== void 0 ? _a : globals.webkitAudioContext;
     const probe = globals.document.createElement('audio');
     const hasCanPlayType = typeof probe.canPlayType === 'function';
     return {
@@ -71,20 +76,22 @@ function browserEnvironment(globalObject = globalThis) {
         setTimeout: (callback, ms) => globals.setTimeout(callback, ms),
         clearTimeout: (id) => globals.clearTimeout(id),
         isAudioAllowed: () => {
+            var _a, _b;
             const navigator = globals.navigator;
-            const policy = navigator?.getAutoplayPolicy?.('audiocontext');
+            const policy = (_a = navigator === null || navigator === void 0 ? void 0 : navigator.getAutoplayPolicy) === null || _a === void 0 ? void 0 : _a.call(navigator, 'audiocontext');
             if (policy === 'allowed' || policy === 'disallowed') {
                 return policy === 'allowed';
             }
             // during a user interaction audio is always allowed
-            return navigator?.userActivation?.isActive === true ? true : null;
+            return ((_b = navigator === null || navigator === void 0 ? void 0 : navigator.userActivation) === null || _b === void 0 ? void 0 : _b.isActive) === true ? true : null;
         },
     };
 }
 
 const notAllowed = () => new PlayerError('play_not_allowed', 'the browser keeps audio locked until a user interaction');
 function createAudioGraph(environment, options) {
-    let context = options.audioContext ?? null;
+    var _a;
+    let context = (_a = options.audioContext) !== null && _a !== void 0 ? _a : null;
     let masterGain = null;
     let gain = options.gain;
     const contextNow = () => {
@@ -203,12 +210,13 @@ function isSupported(source, canPlayType) {
 }
 // the first supported source wins, unless a later supported source is marked as preferred
 function chooseSource(sources, baseUrl, canPlayType, soundId) {
+    var _a, _b;
     const supported = sources.filter((source) => isSupported(source, canPlayType));
-    const chosen = supported.find((source) => source.isPreferred === true) ?? supported[0];
+    const chosen = (_a = supported.find((source) => source.isPreferred === true)) !== null && _a !== void 0 ? _a : supported[0];
     if (chosen === undefined) {
         throw new PlayerError('no_supported_source', `none of the sources of sound "${String(soundId)}" can be played by this browser`, { soundId });
     }
-    return { url: baseUrl + chosen.url, codec: chosen.codec ?? null };
+    return { url: baseUrl + chosen.url, codec: (_b = chosen.codec) !== null && _b !== void 0 ? _b : null };
 }
 
 function createQueue() {
@@ -281,7 +289,7 @@ function readStoredVolume(storage) {
         const volume = Number(stored);
         return isValidVolume(volume) ? volume : null;
     }
-    catch {
+    catch (_a) {
         // storage access can throw (privacy settings, sandboxed frames)
         return null;
     }
@@ -303,7 +311,7 @@ function storeVolume(storage, volume) {
     try {
         storage.setItem(VOLUME_STORAGE_KEY, String(volume));
     }
-    catch {
+    catch (_a) {
         // storage can be full or blocked (Safari private mode), the volume just isn't kept
     }
 }
@@ -357,27 +365,28 @@ function isValidDuration(duration) {
     return typeof duration === 'number' && Number.isFinite(duration) && duration >= 0;
 }
 function createSoundRecord(attributes, generateId) {
+    var _a, _b, _c, _d, _e, _f;
     const sources = attributes.source === undefined ? [] : Array.isArray(attributes.source) ? attributes.source : [attributes.source];
     const manualDuration = isValidDuration(attributes.duration) ? attributes.duration : null;
-    const audioBuffer = attributes.audioBuffer ?? null;
+    const audioBuffer = (_a = attributes.audioBuffer) !== null && _a !== void 0 ? _a : null;
     // a duration set manually wins over the one of a given audio buffer
-    const duration = manualDuration ?? (audioBuffer !== null ? audioBuffer.duration : null);
+    const duration = manualDuration !== null && manualDuration !== void 0 ? manualDuration : (audioBuffer !== null ? audioBuffer.duration : null);
     return {
-        id: attributes.id ?? generateId(),
+        id: (_b = attributes.id) !== null && _b !== void 0 ? _b : generateId(),
         sources: Object.freeze([...sources]),
         url: null,
         codec: null,
         duration,
         durationSetManually: manualDuration !== null,
-        loop: attributes.loop ?? false,
-        gain: attributes.gain ?? 1,
+        loop: (_c = attributes.loop) !== null && _c !== void 0 ? _c : false,
+        gain: (_d = attributes.gain) !== null && _d !== void 0 ? _d : 1,
         audioBuffer,
-        arrayBuffer: attributes.arrayBuffer ?? null,
+        arrayBuffer: (_e = attributes.arrayBuffer) !== null && _e !== void 0 ? _e : null,
         loadingProgress: audioBuffer !== null ? 100 : 0,
         playedTimePercentage: 0,
         state: SOUND_STATE_STOPPED,
         position: 0,
-        seekPercentage: attributes.seekPercentage ?? 0,
+        seekPercentage: (_f = attributes.seekPercentage) !== null && _f !== void 0 ? _f : 0,
         hasStarted: false,
         callbacks: pickCallbacks(attributes),
         audioElement: null,
@@ -485,7 +494,8 @@ function startProgressLoop(frames, intervalTime, tick) {
 // AbortSignal.reason only exists since 2022 (Safari 15.4, Chrome 98), older
 // browsers get an AbortError created here
 function abortReason(signal) {
-    return signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+    var _a;
+    return (_a = signal.reason) !== null && _a !== void 0 ? _a : new DOMException('The operation was aborted.', 'AbortError');
 }
 function throwIfAborted(signal) {
     if (signal.aborted) {
@@ -549,7 +559,7 @@ function createAudioElementMode(graph, environment, options) {
         }
     };
     const stopProgressWatch = () => {
-        progressWatch?.stop();
+        progressWatch === null || progressWatch === void 0 ? void 0 : progressWatch.stop();
         progressWatch = null;
     };
     const stop = (sound) => {
@@ -682,10 +692,11 @@ function createAudioElementMode(graph, environment, options) {
         },
         stop,
         release: (sound) => {
+            var _a;
             stop(sound);
-            gains.get(sound)?.disconnect();
+            (_a = gains.get(sound)) === null || _a === void 0 ? void 0 : _a.disconnect();
             gains.delete(sound);
-            if (progressWatch?.sound === sound) {
+            if ((progressWatch === null || progressWatch === void 0 ? void 0 : progressWatch.sound) === sound) {
                 stopProgressWatch();
             }
             if (loadedSound === sound) {
@@ -712,7 +723,7 @@ function createAudioElementMode(graph, environment, options) {
                 element.pause();
                 element.remove();
             }
-            sourceNode?.disconnect();
+            sourceNode === null || sourceNode === void 0 ? void 0 : sourceNode.disconnect();
             for (const gain of gains.values()) {
                 gain.disconnect();
             }
@@ -805,8 +816,9 @@ function createBufferMode(graph, load) {
         }
     };
     const release = (sound) => {
+        var _a, _b;
         stop(sound);
-        handles.get(sound)?.gain?.disconnect();
+        (_b = (_a = handles.get(sound)) === null || _a === void 0 ? void 0 : _a.gain) === null || _b === void 0 ? void 0 : _b.disconnect();
         handles.delete(sound);
     };
     return {
@@ -855,7 +867,7 @@ function createBufferMode(graph, load) {
         seek: async (sound, position) => {
             const handle = handles.get(sound);
             // a new source node at the new position (they can't change their position)
-            if (handle?.source) {
+            if (handle === null || handle === void 0 ? void 0 : handle.source) {
                 // a playing source means a start set onEnded
                 await start(sound, position, handle.onEnded);
             }
@@ -865,10 +877,10 @@ function createBufferMode(graph, load) {
         getPosition,
         applySettings: (sound) => {
             const handle = handles.get(sound);
-            if (handle?.source) {
+            if (handle === null || handle === void 0 ? void 0 : handle.source) {
                 handle.source.loop = sound.loop;
             }
-            if (handle?.gain) {
+            if (handle === null || handle === void 0 ? void 0 : handle.gain) {
                 handle.gain.gain.value = sound.gain;
             }
         },
@@ -948,7 +960,7 @@ function toPlayerError(error, soundId) {
     return new PlayerError('load_failed', message, { soundId, cause: error });
 }
 function playerOptionsOf(options) {
-    const resolved = { ...DEFAULT_OPTIONS };
+    const resolved = Object.assign({}, DEFAULT_OPTIONS);
     for (const key of Object.keys(DEFAULT_OPTIONS)) {
         if (options[key] !== undefined) {
             Object.assign(resolved, { [key]: options[key] });
@@ -1022,7 +1034,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         }
     };
     const viewOf = (record) => views.get(record);
-    const currentRecord = () => resolveSound(queue, 'current', false)?.item ?? null;
+    const currentRecord = () => { var _a, _b; return (_b = (_a = resolveSound(queue, 'current', false)) === null || _a === void 0 ? void 0 : _a.item) !== null && _b !== void 0 ? _b : null; };
     const transition = (record, event) => {
         record.state = nextState(record.state, event);
     };
@@ -1056,7 +1068,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         emitCurrentSoundChange(currentRecord(), previous);
     };
     const endProgress = () => {
-        stopProgress?.();
+        stopProgress === null || stopProgress === void 0 ? void 0 : stopProgress();
         stopProgress = null;
         progressRecord = null;
     };
@@ -1064,20 +1076,22 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         endProgress();
         progressRecord = record;
         stopProgress = startProgressLoop(environment, options.playingProgressIntervalTime, () => {
+            var _a;
             if (record.state !== SOUND_STATE_PLAYING) {
                 return;
             }
             const position = mode.getPosition(record);
-            const duration = record.duration ?? 0;
+            const duration = (_a = record.duration) !== null && _a !== void 0 ? _a : 0;
             const percent = duration > 0 ? Math.round((position / duration) * 100) : 0;
             record.position = position;
             record.playedTimePercentage = percent;
-            safely(() => record.callbacks.onPlaying?.(percent, duration, position));
+            safely(() => { var _a, _b; return (_b = (_a = record.callbacks).onPlaying) === null || _b === void 0 ? void 0 : _b.call(_a, percent, duration, position); });
         });
     };
     // stops a sound right away, without callbacks: switching sounds, reset, disconnect
     const haltRecord = (record) => {
-        loadControllers.get(record)?.abort();
+        var _a;
+        (_a = loadControllers.get(record)) === null || _a === void 0 ? void 0 : _a.abort();
         loadControllers.delete(record);
         mode.stop(record);
         if (progressRecord === record) {
@@ -1104,7 +1118,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         try {
             await mode.load(record, controller.signal, (percent, total, loaded) => {
                 record.loadingProgress = percent;
-                safely(() => record.callbacks.onLoading?.(percent, total, loaded));
+                safely(() => { var _a, _b; return (_b = (_a = record.callbacks).onLoading) === null || _b === void 0 ? void 0 : _b.call(_a, percent, total, loaded); });
             });
         }
         catch (error) {
@@ -1141,7 +1155,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         const percent = duration !== null && duration > 0 ? Math.round((position / duration) * 100) : 0;
         record.position = position;
         record.playedTimePercentage = percent;
-        safely(() => record.callbacks.onSeeking?.(percent, duration ?? 0, position));
+        safely(() => { var _a, _b; return (_b = (_a = record.callbacks).onSeeking) === null || _b === void 0 ? void 0 : _b.call(_a, percent, duration !== null && duration !== void 0 ? duration : 0, position); });
         if (record.state === SOUND_STATE_PLAYING) {
             transition(record, 'seek');
             await mode.seek(record, position);
@@ -1157,7 +1171,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         const position = getCurrentTime(record);
         haltRecord(record);
         if (wasActive) {
-            safely(() => record.callbacks.onStopped?.(position));
+            safely(() => { var _a, _b; return (_b = (_a = record.callbacks).onStopped) === null || _b === void 0 ? void 0 : _b.call(_a, position); });
         }
     };
     const onSoundEnded = (record) => {
@@ -1173,7 +1187,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         if (next === null) {
             graph.freeze().catch(reportError);
         }
-        safely(() => record.callbacks.onEnded?.(next !== null));
+        safely(() => { var _a, _b; return (_b = (_a = record.callbacks).onEnded) === null || _b === void 0 ? void 0 : _b.call(_a, next !== null); });
         if (next !== null) {
             play({ whichSound: next.item.id }).catch(reportError);
         }
@@ -1187,10 +1201,11 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
     };
     // ---- playback
     async function play(playOptions = {}) {
+        var _a;
         ensureConnected();
         operation += 1;
         const generation = operation;
-        const resolved = resolveSound(queue, playOptions.whichSound ?? 'current', options.loopQueue);
+        const resolved = resolveSound(queue, (_a = playOptions.whichSound) !== null && _a !== void 0 ? _a : 'current', options.loopQueue);
         if (resolved === null) {
             return null;
         }
@@ -1228,7 +1243,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
             return view;
         }
         const isResume = record.state === SOUND_STATE_PAUSED;
-        const position = playTimeOffset ?? record.position;
+        const position = playTimeOffset !== null && playTimeOffset !== void 0 ? playTimeOffset : record.position;
         let started;
         try {
             started = await mode.start(record, position, () => onSoundEnded(record));
@@ -1247,10 +1262,10 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         beginProgress(record);
         if (!record.hasStarted) {
             record.hasStarted = true;
-            safely(() => record.callbacks.onStarted?.(playTimeOffset ?? 0));
+            safely(() => { var _a, _b; return (_b = (_a = record.callbacks).onStarted) === null || _b === void 0 ? void 0 : _b.call(_a, playTimeOffset !== null && playTimeOffset !== void 0 ? playTimeOffset : 0); });
         }
         else if (isResume) {
-            safely(() => record.callbacks.onResumed?.(position));
+            safely(() => { var _a, _b; return (_b = (_a = record.callbacks).onResumed) === null || _b === void 0 ? void 0 : _b.call(_a, position); });
         }
         return view;
     }
@@ -1267,7 +1282,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
             record.position = position;
             transition(record, 'pause');
             endProgress();
-            safely(() => record.callbacks.onPaused?.(position));
+            safely(() => { var _a, _b; return (_b = (_a = record.callbacks).onPaused) === null || _b === void 0 ? void 0 : _b.call(_a, position); });
         }
         else {
             // cancels a start that is still pending
@@ -1320,8 +1335,9 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
     }
     // ---- visibility and unlocking
     const onHidden = () => {
+        var _a;
         if (options.visibilityHiddenAction === VISIBILITY_HIDDEN_ACTION_PAUSE) {
-            pausedByVisibility = currentRecord()?.state === SOUND_STATE_PLAYING;
+            pausedByVisibility = ((_a = currentRecord()) === null || _a === void 0 ? void 0 : _a.state) === SOUND_STATE_PLAYING;
             if (pausedByVisibility) {
                 pause().catch(reportError);
             }
@@ -1366,8 +1382,9 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         }
     }
     const unlock = async () => {
+        var _a;
         // the audio element (iOS) and the audio context (Android, desktop)
-        mode.unlock?.();
+        (_a = mode.unlock) === null || _a === void 0 ? void 0 : _a.call(mode);
         await graph.unlock();
     };
     // ---- queue
@@ -1378,7 +1395,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         const added = [];
         for (const { soundAttributes, whereInQueue } of soundsOptions) {
             const record = createSoundRecord(soundAttributes, generateId);
-            updated = addToQueue(updated, [record], whereInQueue ?? WHERE_IN_QUEUE_AT_END);
+            updated = addToQueue(updated, [record], whereInQueue !== null && whereInQueue !== void 0 ? whereInQueue : WHERE_IN_QUEUE_AT_END);
             added.push(record);
         }
         for (const record of added) {
@@ -1430,6 +1447,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         }
     }
     async function loadSound(sound, afterLoadingAction) {
+        var _a;
         ensureConnected();
         const record = findRecord(sound);
         const current = currentRecord();
@@ -1452,7 +1470,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
             await play({ whichSound: record.id });
         }
         else if (afterLoadingAction === AFTER_LOADING_SEEK) {
-            const position = (record.duration ?? 0) * record.seekPercentage / 100;
+            const position = ((_a = record.duration) !== null && _a !== void 0 ? _a : 0) * record.seekPercentage / 100;
             if (record === currentRecord()) {
                 await seekRecord(record, position);
             }
@@ -1476,6 +1494,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         first: byApp(() => play({ whichSound: 'first' }), 'paused'),
         last: byApp(() => play({ whichSound: 'last' }), 'paused'),
         setPosition: async (percent) => {
+            var _a;
             ensureConnected();
             if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
                 throw new PlayerError('invalid_argument', `the position must be a percentage from 0 to 100, got ${String(percent)}`);
@@ -1497,7 +1516,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
                     throw error;
                 }
             }
-            await seekRecord(record, (record.duration ?? 0) * percent / 100);
+            await seekRecord(record, ((_a = record.duration) !== null && _a !== void 0 ? _a : 0) * percent / 100);
         },
         setPositionInSeconds: async (seconds) => {
             ensureConnected();
@@ -1551,9 +1570,9 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
             for (const record of queue.items) {
                 haltRecord(record);
             }
-            detachVisibility?.();
+            detachVisibility === null || detachVisibility === void 0 ? void 0 : detachVisibility();
             detachVisibility = null;
-            detachUnlock?.();
+            detachUnlock === null || detachUnlock === void 0 ? void 0 : detachUnlock();
             mode.dispose();
             await graph.dispose();
         },

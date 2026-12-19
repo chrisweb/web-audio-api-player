@@ -38,14 +38,15 @@
         "build": "rollup --config rollup.config.mjs",
         "lint": "eslint . --max-warnings 0",
         "watch": "npm run build -- --watch",
-        "typecheck": "tsc --noEmit",
+        "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.build.json",
         "test-browser": "node --test --test-timeout=600000 \"test/browser/*.test.js\"",
-        "test": "npm run build && npm run typecheck && npm run test-coverage && npm run test-browser",
+        "test": "npm run build && npm run check-build && npm run typecheck && npm run test-coverage && npm run test-browser",
         "example-install": "npm ci --prefix examples/simple-player/client && npm ci --prefix examples/simple-player/server",
         "example-build": "npm run build --prefix examples/simple-player/client && npm run build --prefix examples/simple-player/server",
         "test-example": "npm run build && npm run example-build && node --test --test-timeout=600000 \"test/example/*.test.js\"",
         "test-unit": "node --test \"test/unit/**/*.test.ts\"",
-        "test-coverage": "c8 --100 --all --include \"src/**\" --exclude \"src/**/types.ts\" --reporter text --reporter lcov npm run test-unit"
+        "test-coverage": "c8 --100 --all --include \"src/**\" --exclude \"src/**/types.ts\" --reporter text --reporter lcov npm run test-unit",
+        "check-build": "es-check es2017 dist/index.js dist/index.min.js --module"
     },
     "devDependencies": {
         "@eslint/js": "10.0.1",
@@ -55,7 +56,9 @@
         "@rollup/plugin-typescript": "12.4.0",
         "@types/node": "26.6.12",
         "c8": "12.0.0",
+        "es-check": "9.9.2",
         "eslint": "10.17.0",
+        "eslint-plugin-compat": "7.0.2",
         "globals": "17.15.0",
         "happy-dom": "21.0.4",
         "playwright": "1.66.0",

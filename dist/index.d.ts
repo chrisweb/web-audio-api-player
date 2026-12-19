@@ -25,6 +25,7 @@ interface PlayerErrorOptions {
 declare class PlayerError extends Error {
     readonly code: PlayerErrorCode;
     readonly soundId: SoundId | null;
+    readonly cause?: unknown;
     constructor(code: PlayerErrorCode, message: string, options?: PlayerErrorOptions);
 }
 

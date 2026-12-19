@@ -2,6 +2,7 @@ import { defineConfig } from 'eslint/config';
 import eslintPlugin from '@eslint/js';
 import { configs as tseslintConfigs } from 'typescript-eslint';
 import globals from 'globals';
+import compat from 'eslint-plugin-compat';
 
 export default defineConfig([
     {
@@ -32,6 +33,13 @@ export default defineConfig([
                 ...Object.fromEntries(Object.keys(globals.node).map((key) => [key, 'off'])),
             },
         },
+    },
+    {
+        // browser APIs the browsers of .browserslistrc lack: guard them (and name the
+        // guard in an eslint-disable comment) or decide by the 0.05% rule (npm run support)
+        name: 'project/browser-support',
+        files: ['src/**/*.ts'],
+        extends: [compat.configs['flat/recommended']],
     },
     {
         // tests and configuration files run in Node, not in the browser

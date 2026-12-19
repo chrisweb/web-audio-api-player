@@ -2,7 +2,16 @@
     // what rollup builds: only the sources, without the node types of the tests
     "extends": "./tsconfig.json",
     "compilerOptions": {
-        "types": []
+        "types": [],
+        // the browser floor (.browserslistrc): ES2017 syntax and built-ins, plus
+        // Promise.prototype.finally, which every browser of the floor has
+        "target": "es2017",
+        "lib": [
+            "es2017",
+            "es2018.promise",
+            "dom",
+            "dom.iterable"
+        ]
     },
     "include": [
         "src"

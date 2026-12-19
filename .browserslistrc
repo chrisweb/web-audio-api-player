@@ -1,0 +1,25 @@
+# The browsers web-audio-api-player 6 supports.
+#
+# The rule (maintainer, 2026-12-15): a fallback stays as long as the browsers
+# that need it have more than 0.05% global usage share (caniuse data).
+#
+# With caniuse-lite 1.0.30001835 (December 2026), among the browsers that run
+# ES2017 and the Web Audio API:
+# - only the prefixed webkitAudioContext: 0.060%, the fallback stays
+#   (environment.ts)
+# - no Error cause option: 0.859%, PlayerError sets the cause itself
+# - no globalThis: 0.046%, no AbortController and no Promise.prototype.finally:
+#   0.022% each, no response body streams: 0.008%: no fallbacks, required
+#
+# So the oldest versions are the ones with globalThis, AbortController and
+# Promise.prototype.finally. Recheck at each release: npm run support
+chrome >= 71
+and_chr >= 71
+edge >= 79
+firefox >= 65
+and_ff >= 65
+safari >= 12.1
+ios_saf >= 12.2
+samsung >= 10
+opera >= 58
+android >= 71

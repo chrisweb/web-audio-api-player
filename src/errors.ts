@@ -27,12 +27,17 @@ export class PlayerError extends Error {
 
     readonly code: PlayerErrorCode
     readonly soundId: SoundId | null
+    // set here, not by passing it to Error: browsers before Safari 15 and Chrome 93 drop that option
+    declare readonly cause?: unknown
 
     constructor(code: PlayerErrorCode, message: string, options: PlayerErrorOptions = {}) {
-        super(message, options.cause === undefined ? undefined : { cause: options.cause })
+        super(message)
         this.name = 'PlayerError'
         this.code = code
         this.soundId = options.soundId ?? null
+        if (options.cause !== undefined) {
+            this.cause = options.cause
+        }
     }
 
 }
