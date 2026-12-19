@@ -468,13 +468,18 @@ to lint the code (the player, the tests and the examples)
 
 ## development: tests
 
-the tests use the player in real browsers, using [Playwright](https://playwright.dev), install the browsers once:  
+there are two kinds of tests, both use the test runner of nodejs (node:test): unit tests that test every part of the player in nodejs (with a simulated browser), and browser tests that use the player in real browsers, using [Playwright](https://playwright.dev), install the browsers once:  
 
 `npx playwright install chromium firefox`
 
-to build the player, type check it and run the browser tests (in chromium):  
+to build the player, type check it, run the unit tests (they must cover all of the code) and the browser tests (in chromium):  
 
 `npm test`
+
+to run only the unit tests (without and with the coverage report):  
+
+`npm run test-unit`  
+`npm run test-coverage`
 
 to run the browser tests in other browsers, set **PLAYWRIGHT_BROWSERS** to a comma separated list of browsers (chromium, firefox, webkit), for example in a bash shell:  
 

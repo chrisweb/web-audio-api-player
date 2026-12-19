@@ -6,14 +6,15 @@ UI-agnostic audio player library for the browser (TypeScript, ESM, no runtime de
 
 ## Commands
 
-- `npm run build`: bundles `src/index.ts` into `dist/index.js`, `dist/index.min.js` (terser, strips `console.*`) and the `.d.ts` files
+- `npm run build`: bundles `src/index.ts` into `dist/index.js`, `dist/index.min.js` (terser, strips `console.*`) and one bundled `dist/index.d.ts` (rollup-plugin-dts), through `tsconfig.build.json` (only `src/`)
 - `npm run watch`: rebuild on change
 - `npm run lint`: ESLint over the whole repository (library, tests, examples), warnings fail it
-- `npm run typecheck`: type check only, without touching `dist/`
-- `npm test`: build, type check, browser tests
+- `npm run typecheck`: type check of the sources and all tests, including `test/types/consumer.ts` against the built `dist/index.d.ts` (build first)
+- `npm test`: build, type check, unit tests with the coverage gate, browser tests
+- `npm run test-unit`: the unit tests only; `npm run test-coverage`: the same with c8, fails below 100% lines, branches and functions of `src/`
 - `npm run test-browser`: the browser tests only, against the current `dist/` (run `npm run build` first after a source change)
 - `npm run example-install` (once), then `npm run test-example`: builds the library and the simple player example, tests the example's UI
-- a single test: `node --test --test-name-pattern="seek while paused" "test/browser/*.test.js"`
+- a single test: `node --test --test-name-pattern="seek while paused" "test/browser/*.test.js"` (unit: `node --test --test-name-pattern="..." test/unit/player/playback.test.ts`)
 - Playwright browsers: `npx playwright install chromium firefox` (once, and after updating `playwright`)
 - Firefox too: `PLAYWRIGHT_BROWSERS=chromium,firefox npm run test-browser` (bash syntax)
 
@@ -23,18 +24,20 @@ Never use `npm audit fix`, `overrides` or lock-file-only changes. Bump exact ver
 
 A dependency update always includes the example packages (`examples/simple-player/client` and `server`), they have their own `package.json` and lockfile.
 
-TypeScript stays on 6.0.x for now. TypeScript 7 (the native compiler) no longer exports the JS compiler API, which `typescript-eslint` (peer `<6.1.0`) and `@rollup/plugin-typescript` need. The examples use the same version. TypeScript 6 turns `strict` on by default, so every tsconfig sets `"strict": false` explicitly until the code gets refactored for strict mode.
+TypeScript stays on 6.0.x for now. TypeScript 7 (the native compiler) no longer exports the JS compiler API, which `typescript-eslint` (peer `<6.1.0`) and `@rollup/plugin-typescript` need. The examples use the same version. The library and its tests are `strict`, the examples' tsconfigs still set `"strict": false`.
 
 ### Testing
 
-`node:test` files drive real browsers with Playwright, there are no unit tests yet (they come with the 6.0 rewrite, see #31).
+Everything runs on `node:test`: unit tests in Node, browser tests in real browsers through Playwright.
 
-- `test/browser/`: the library's behaviour through its public API, every test in both player modes and against both builds (`dist/index.js` and `dist/index.min.js`). No server: `page.route` serves a blank page and the build on the fake origin `http://player.test`, sounds are WAV tones generated in the page (`test/browser/helpers/page-helpers.js`). Tests wait for the playing state (`waitPlaying`) before they measure time, because `play()` resolves before playback starts in audio mode. `snap()` returns the reported time (`t`) and the real audio position (`real`, from recorded `AudioBufferSourceNode.start()` offsets in ajax mode), check both. Any page error or `console.error` fails a test.
+- `test/unit/`: TypeScript that Node runs directly (type stripping, imports with `.ts` extensions), every module through its functions. The browser comes from `test/unit/helpers/browser.ts`: `installBrowser()` gives a happy-dom `Window` with the `standardized-audio-context-mock` `AudioContext`, passed to `browserEnvironment()`, never registered globally, with options for legacy browsers (`webkitOnly`, `withoutResume`, `withoutWebAudio`, `canPlayType`). The mock's contexts start suspended and its `onended` never fires on its own. Player tests (`test/unit/player/`) use `createTestPlayer()` from `test/unit/helpers/player.ts`: a real player with a fake `PlaybackMode` whose `control` finishes or fails loads and starts, ends sounds, sets positions, and with `lazySeek` reports a seek's position late like buffer mode. Every test file calls `afterEach(cleanupPlayers)`, a player left open by a failed assertion keeps the process running. The coverage gate is 100% of `src/` (`types.ts` files excluded). `test/unit/exports.test.ts` lists the public exports.
+- `test/browser/`: the library's behaviour through its public API, every test in both player modes and against both builds (`dist/index.js` and `dist/index.min.js`). No server: `page.route` serves a blank page and the build on the fake origin `http://player.test` (paths under `/404/` answer 404), sounds are WAV tones generated in the page (`test/browser/helpers/page-helpers.js`). Tests wait for the playing state (`waitPlaying`) before they measure time. `snap()` returns the reported time (`t`) and the real audio position (`real`, from recorded `AudioBufferSourceNode.start()` offsets in ajax mode), check both. Any page error or `console.error` fails a test.
+- Locked audio: Playwright's `page.evaluate()` runs code as if the user had interacted with the page, which unlocks audio, and headless Chromium allows autoplay anyway. Tests about locked audio use `launch('chromium', { autoplay: false })` (Chromium's desktop autoplay policy) and `runOnPageLoad()`, which runs the test function as the page's own script (`test/browser/autoplay.test.js`).
 - Browsers: Chromium by default, set `PLAYWRIGHT_BROWSERS` (comma separated: `chromium`, `firefox`, `webkit`) for others. Chromium runs with `--disable-audio-output` (its own silent output, real time on every machine). Firefox needs an audio output device (GitHub's runners have none, CI adds a PulseAudio null sink). `launch()` checks once per browser that the audio clock runs at real time, a browser without working audio fails all its tests at once with a clear message. WebKit isn't used: Playwright's WebKit for Windows has no Web Audio API, and on Linux with a virtual output its audio clock runs far too slow. The listener counts use the DevTools protocol and only run in Chromium.
 - Time limits: page code gets 15s (`evaluateInPage`), a browser launch 30s, so a hang fails one test with a clear message. `--test-timeout=600000` is only a backstop: in `node:test` it also applies to whole test files.
 - `test/example/`: starts the built simple player server on a free port and drives its UI like a user, in audio mode and in ajax mode (by rewriting the served `client/bootstrap.js`). It always stops the server, also when a test fails.
 - CI (`.github/workflows/ci.yml`): lint, `npm test`, `git diff --exit-code -- dist` (the committed build must match the source), the example test, on Node 22, 24, 26 (Ubuntu: Chromium and Firefox, with a PulseAudio null sink as audio output) and 26 (Windows: Chromium only, the runners have no audio device). Each job stops after 30 minutes.
-- A bug fix comes with a test that fails without the fix. When adding a test, check that it fails against a build with the bug (for example `git show <old commit>:dist/index.js > dist/index.js`, run, then `git checkout dist/index.js`).
+- A bug fix comes with a test that fails without the fix: a unit test where possible, a browser test for what only a browser shows. When adding a browser test, check that it fails against a build with the bug (for example `git show <old commit>:dist/index.js > dist/index.js`, run, then `git checkout dist/index.js`).
 
 ### Running the example
 
@@ -46,39 +49,35 @@ The client imports the library straight from the root `dist/`, not from npm or `
 
 ## Architecture
 
-- `PlayerCore` (`src/library/core.ts`): the public API. Owns the queue, the current index, the options and all playback state transitions
-- `PlayerAudio` (`audio.ts`): owns the `AudioContext`, the single shared `<audio>` element, the master gain node, volume persistence and mobile unlocking
-- `PlayerSound` (`sound.ts`): per-sound state and user callbacks, plus current time, duration and loop accessors. `PlayerCore` and `PlayerAudio` mutate its public fields directly
-- `PlayerRequest` (`request.ts`): XHR to `ArrayBuffer`, used in ajax mode only
+`createPlayer(options)` (`src/player.ts`) returns a plain `Player` object. The code is small modules with one job each, state lives in closures and plain records, there are no classes besides `PlayerError`. Modules get what they need passed in (the environment, the graph, functions), never from globals, so tests can hand in their own.
 
-Audio graph: `source node → sound.gainNode (always 1) → player gain node (volume) → destination`.
+- `player.ts`: the public API and the coordination: options and defaults, queue, current sound, volume and mute, visibility, unlocking. `createPlayerWithEnvironment(options, environment, createMode?)` is the same with an injected browser and mode (unit tests).
+- `sound.ts`: `SoundRecord`, the player's mutable state of a sound, and `createSoundView()`, the frozen read-only view apps get (its getters read the record live). Only the player and the modes change records.
+- `sound-state.ts`: `nextState(state, event)` throws on a transition its table doesn't list: stopped (load → loading, start → playing), loading (loaded, loadFailed, stop → stopped), playing (pause → paused, seek → seeking, stop or end → stopped), paused (start → playing, stop → stopped), seeking (pause → paused, seeked → playing, stop → stopped).
+- `queue.ts` (immutable queue: `addToQueue`, `resolveSound`, `withCurrentIndex`), `sources.ts` (`chooseSource`: the first source the browser can play, an `isPreferred` one first), `volume.ts` (0–100 to gain, persistence), `errors.ts` (`PlayerError` and its codes), `constants.ts`, `types.ts` (the public types)
+- `environment.ts`: everything the player takes from the browser, and the only place for browser fallbacks (`webkitAudioContext`, `reportError`). `browserEnvironment(globalThis)` builds it.
+- `audio-graph.ts`: the `AudioContext` and the master gain. `getContext()` and `getMasterGain()` create, never start (decoding and building nodes work on a suspended context). `resume()` starts the context: Chrome and Firefox keep `resume()` pending until a user gesture, so it waits at most `RESUME_TIMEOUT` (1s, `player.ts`) and then rejects with `play_not_allowed`. An injected context is never closed.
+- `unlock.ts` (unlocking on user interaction), `visibility.ts` (`document.hidden`), `progress.ts` (the `onPlaying` loop on animation frames)
+- `modes/`: one `PlaybackMode` per player mode (contract in `modes/types.ts`): `load`, `start` (resolves `false` when a newer action interrupted it), `pause` (returns the position), `seek`, `stop`, `getPosition`, `applySettings`, `unlock?`, `dispose`. Modes handle the audio, the player handles the state: a mode never changes `record.state`.
 
-### The two player modes
+Audio graph: `source node → the sound's gain node (its gain attribute) → master gain (volume) → destination`.
 
-`loadPlayerMode` selects between two quite different code paths, and most playback changes have to handle both:
+### The player modes
 
-- **`PLAYER_MODE_AUDIO`** (default): streams through an `<audio>` element wrapped in a `MediaElementAudioSourceNode`. One element and one source node are shared by every sound in the queue, so the next sound can't be preloaded while another plays. This is deliberate: on iOS the element must be created and unlocked during a user interaction, then reused. Don't move to one element per sound without solving that.
-- **`PLAYER_MODE_AJAX`**: downloads and decodes the whole file, then plays it through an `AudioBufferSourceNode`. These nodes are single use, so every pause, stop or seek discards the node and the next play creates a new one. The node has no current time either, so `getCurrentTime()` derives it from `startTime` and `elapsedPlayTime`, which must be kept up to date on play, pause and seek.
-
-`PLAYER_MODE_FETCH` is declared but not implemented.
+- **`PLAYER_MODE_AUDIO`** (default, `modes/audio-element.ts`): streams through an `<audio>` element wrapped in a `MediaElementAudioSourceNode`. One element and one source node are shared by every sound, so the next sound can't be preloaded while another plays (`loadSound()` of another sound interrupts the current one). This is deliberate: on iOS the element must be created and unlocked during a user interaction, then reused. Don't move to one element per sound without solving that. Switching sounds disconnects the source node from the previous sound's gain node only. A pause, a stop or another load can interrupt a pending `audioElement.play()`: Chrome rejects it with an `AbortError`, Firefox may still resolve it, either way `start()` resolves `false`. `NotAllowedError` becomes `play_not_allowed`, other errors `load_failed`.
+- **`PLAYER_MODE_AJAX`** (`modes/buffer.ts`, downloads through `modes/xhr-loader.ts`): downloads and decodes the whole file once, then plays it through `AudioBufferSourceNode`s. They are single use: every start, seek or resume creates a new one. Their `onended` also fires when the mode stops them, and can arrive after the next node started, so only the event of the current node counts as the end. The position is the start offset plus the context time since. A seek starts the new node after an await, so until then the mode still reports the old position: the player uses the seek target while a sound is seeking.
+- **`PLAYER_MODE_FETCH`** throws `not_supported` until it gets implemented.
 
 ### Playback flow
 
-`play()` resolves the sound from the queue (updating the index), stops the previous sound if it is a different one, calls `connectSound()`, then either `loadSound(sound, AFTER_LOADING_PLAY)` or `_play()` if the sound is already loaded. Loading finishes by running the "after loading action" (play or seek). In audio mode that happens in the `canplaythrough` listener, so `play()` can resolve before playback has started. A sound that stopped being the current sound while it was loading doesn't start (two sounds would play at once): it gets disconnected instead. In audio mode `disconnectSound()` only removes the shared `MediaElementAudioSourceNode`'s connection to that sound's gain node, never all its connections. `disconnect()` also removes the visibility listener.
-
-`sound.state` has to be set *before* calling `_stop()`, which only resets and disconnects the sound when the state is `STOPPED`.
-
-`_onEnded()` fires differently per mode: the audio element only triggers `onended` at the real end, while an `AudioBufferSourceNode` also triggers it when the player stops it to pause, stop, seek or switch sounds. That event can arrive after the next node got started, so in ajax mode only an event from the sound's current `sourceNode` counts as the end of the sound. Seeking in ajax mode relies on the other events: `setPositionInSeconds()` sets the state to `SEEKING` and stops the node, and the late `onended` of that node makes `_onEnded()` restart playback at the new position. A sound that reaches its end gets reset to `STOPPED` before the next one plays.
-
-In audio mode a pause, a stop or another load can interrupt a pending `audioElement.play()`. Chrome rejects it with an `AbortError`, Firefox may still resolve it. Either way `_play()` returns without changing the state, because the interrupting call already set it (it compares the state before and after the `play()`).
+`play()` resolves the sound from the queue, halts the previous one (no callbacks), loads it if needed (one pending load per sound, aborted through an `AbortController`), calls `graph.resume()`, then `mode.start()`. It resolves once audio plays. Every action increments an operation counter, an older action that finishes later returns without changing anything. Failures reject the promise with a `PlayerError`, errors nobody awaits go to `onError`, else to `environment.reportError()`. Exceptions thrown by the app's callbacks also go to `environment.reportError()` (`safely()`), never into the player's flow. `getCurrentTime()` asks the mode only while the sound plays, otherwise the record's position is the truth (pause and seeks keep it up to date).
 
 ### Conventions
 
-- Constants exist twice: as module-level exports and as `static readonly` members of `PlayerCore` / `PlayerSound`. Only the static ones are reachable by library users, since `src/index.ts` doesn't re-export the others. `audio.ts` also compares against the raw strings (such as `'player_mode_audio'`), so update all three together.
-- New player options need an entry in `ICoreOptions` and in the defaults in the `PlayerCore` constructor. If `PlayerAudio` uses them, also add them to `IAudioOptions` and `_audioOptions()`.
+- Constants are plain exports of `constants.ts`, re-exported by `src/index.ts`, and their types are unions of the values. `test/unit/exports.test.ts` lists the public exports, `test/types/consumer.ts` type checks an app that uses all of them against `dist/index.d.ts`: update both with the public API.
+- New player options: `PlayerOptions` in `types.ts`, the defaults in `createPlayerWithEnvironment`, the README.
 - The README is the API documentation. Update its options, functions and sound attributes sections when the public API changes.
-- Internal members are `protected` with a `_` prefix. Interfaces start with `I` (enforced as a lint warning).
-- TypeScript `strict` is off, and `null` is used throughout for "not set".
+- `null` means "not set". Imports use `.ts` extensions.
 
 ## Releases
 
