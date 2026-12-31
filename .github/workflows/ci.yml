@@ -57,3 +57,5 @@ jobs:
         run: git diff --exit-code -- dist
       - run: npm run example-install
       - run: npm run test-example
+      # the demo page (examples/demo) with a real local server
+      - run: npm run test-demo
