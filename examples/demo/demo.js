@@ -25,6 +25,7 @@ const DEFAULTS = {
     playingProgressIntervalTime: 200,
     visibilityWatch: false,
     visibilityHiddenAction: VISIBILITY_HIDDEN_ACTION_PAUSE,
+    playInSilentMode: true,
 }
 
 // the names of the constants, for the code shown on the page
@@ -54,12 +55,13 @@ function readOptions() {
         playingProgressIntervalTime: Number(elements.playingProgressIntervalTime.value),
         visibilityWatch: hidden !== '',
         visibilityHiddenAction: hidden === 'mute' ? VISIBILITY_HIDDEN_ACTION_MUTE : VISIBILITY_HIDDEN_ACTION_PAUSE,
+        playInSilentMode: elements.playInSilentMode.checked,
     }
 
 }
 
 // the options that only work when the player gets created
-const CREATION_OPTIONS = ['loadPlayerMode', 'playNextOnEnded', 'volumeTransitionTime', 'playingProgressIntervalTime']
+const CREATION_OPTIONS = ['loadPlayerMode', 'playNextOnEnded', 'volumeTransitionTime', 'playingProgressIntervalTime', 'playInSilentMode']
 
 // the song shown in the waveform, the time and the credits
 

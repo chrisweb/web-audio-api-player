@@ -55,7 +55,7 @@ const USED_APIS = [
     'api.HTMLMediaElement.load', 'api.HTMLMediaElement.crossOrigin', 'api.HTMLMediaElement.canplaythrough_event',
     'api.HTMLMediaElement.progress_event', 'api.HTMLMediaElement.error_event', 'api.HTMLMediaElement.ended_event',
     'api.HTMLMediaElement.buffered', 'api.HTMLMediaElement.duration', 'api.HTMLMediaElement.currentTime', 'api.HTMLMediaElement.loop',
-    'api.HTMLMediaElement.canPlayType', 'api.HTMLMediaElement.preload', 'api.Element.remove',
+    'api.HTMLMediaElement.canPlayType', 'api.HTMLMediaElement.preload', 'api.Element.remove', 'api.Navigator.userAgent',
     // modes/xhr-loader.ts, modes/fetch-loader.ts, modes/abort.ts
     'api.XMLHttpRequest.responseType', 'api.XMLHttpRequest.withCredentials', 'api.XMLHttpRequest.progress_event', 'api.XMLHttpRequest.abort',
     'api.fetch', 'api.Request.signal', 'api.Request.credentials', 'api.Response.ok', 'api.Response.status', 'api.Response.headers',

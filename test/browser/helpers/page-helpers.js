@@ -55,7 +55,10 @@ export function installPageHelpers() {
     window.__starts = []
     const originalStart = AudioBufferSourceNode.prototype.start
     AudioBufferSourceNode.prototype.start = function (...args) {
-        window.__starts.push({ offset: args[1] ?? 0, at: this.context.currentTime, context: this.context })
+        // not the one sample of silence that unlocks audio on iOS (audio-graph.ts)
+        if (this.buffer?.length !== 1) {
+            window.__starts.push({ offset: args[1] ?? 0, at: this.context.currentTime, context: this.context })
+        }
         return originalStart.apply(this, args)
     }
 

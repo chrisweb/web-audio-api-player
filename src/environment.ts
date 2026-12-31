@@ -26,6 +26,11 @@ export interface Environment {
     clearTimeout(id: number): void
     // whether the browser lets audio start right now, null when it can't tell
     isAudioAllowed(): boolean | null
+    // the type of the page's audio session (Safari 16.4): 'playback' plays in the silent mode of
+    // iOS, 'ambient' doesn't; false where the browser has none
+    setAudioSessionType(type: 'playback' | 'ambient'): boolean
+    // iPhone, iPad and iPod (iPads also say they are a Mac, with a touch screen): the silent switch exists there
+    readonly isAppleMobile: boolean
 }
 
 interface BrowserGlobals {
@@ -47,6 +52,10 @@ interface BrowserGlobals {
         getAutoplayPolicy?: (type: 'audiocontext') => string
         // Chrome 72, Firefox 120, Safari 16.4
         userActivation?: { readonly isActive: boolean }
+        // Safari 16.4
+        audioSession?: { type: string }
+        userAgent?: string
+        maxTouchPoints?: number
     }
 }
 
@@ -57,6 +66,11 @@ function readStorage(globals: BrowserGlobals): VolumeStorage | null {
         // privacy settings can block the access to localStorage
         return null
     }
+}
+
+function isAppleMobile(globals: BrowserGlobals): boolean {
+    const userAgent = globals.navigator?.userAgent ?? ''
+    return /iPad|iPhone|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && (globals.navigator?.maxTouchPoints ?? 0) > 1)
 }
 
 export function browserEnvironment(globalObject: typeof globalThis = globalThis): Environment {
@@ -103,5 +117,17 @@ export function browserEnvironment(globalObject: typeof globalThis = globalThis)
             // during a user interaction audio is always allowed
             return navigator?.userActivation?.isActive === true ? true : null
         },
+        setAudioSessionType: (type) => {
+            const audioSession = globals.navigator?.audioSession
+            if (audioSession === undefined) {
+                return false
+            }
+            // (setting it again does nothing)
+            if (audioSession.type !== type) {
+                audioSession.type = type
+            }
+            return true
+        },
+        isAppleMobile: isAppleMobile(globals),
     }
 }

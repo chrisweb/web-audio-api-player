@@ -126,3 +126,37 @@ test('fetch comes from the browser, and support says whether there is one', asyn
     assert.equal(withoutFetch.support.fetch, false)
     await browser.restore()
 })
+
+test('setAudioSessionType sets the audio session of the page where Safari has one (16.4), isAppleMobile finds iPhones and iPads', async () => {
+    const browser = installBrowser()
+    const withNavigator = (navigator: unknown) => browserEnvironment({ ...browser.window, document: browser.window.document, navigator } as unknown as typeof globalThis)
+    let changes = 0
+    let type = 'auto'
+    const audioSession = {
+        get type() { return type },
+        set type(value: string) {
+            changes++
+            type = value
+        },
+    }
+    const environment = withNavigator({ audioSession })
+    assert.equal(environment.setAudioSessionType('playback'), true)
+    assert.equal(audioSession.type, 'playback')
+    // setting the same type again leaves the session alone
+    assert.equal(environment.setAudioSessionType('playback'), true)
+    assert.equal(changes, 1)
+    assert.equal(withNavigator({}).setAudioSessionType('ambient'), false)
+    assert.equal(withNavigator(undefined).setAudioSessionType('ambient'), false)
+    const iPhone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 15_8 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.6 Mobile/15E148 Safari/604.1'
+    const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15'
+    const android = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36'
+    assert.equal(withNavigator({ userAgent: iPhone, maxTouchPoints: 5 }).isAppleMobile, true)
+    // iPads say they are a Mac, but have a touch screen
+    assert.equal(withNavigator({ userAgent: mac, maxTouchPoints: 5 }).isAppleMobile, true)
+    assert.equal(withNavigator({ userAgent: mac, maxTouchPoints: 0 }).isAppleMobile, false)
+    // Safari before 13 has no maxTouchPoints
+    assert.equal(withNavigator({ userAgent: mac }).isAppleMobile, false)
+    assert.equal(withNavigator({ userAgent: android, maxTouchPoints: 5 }).isAppleMobile, false)
+    assert.equal(withNavigator(undefined).isAppleMobile, false)
+    await browser.restore()
+})

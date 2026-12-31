@@ -21,6 +21,7 @@ import { readInitialVolume, storeVolume, assertVolume, volumeToGain } from './vo
 import { nextState } from './sound-state.ts'
 import { createSoundRecord, createSoundView, createIdGenerator } from './sound.ts'
 import { attachUnlockListeners } from './unlock.ts'
+import { createSilentMode } from './silent-mode.ts'
 import { watchVisibility } from './visibility.ts'
 import { startProgressLoop } from './progress.ts'
 import { createAudioElementMode } from './modes/audio-element.ts'
@@ -57,6 +58,7 @@ interface ResolvedOptions {
     visibilityWatch: boolean
     visibilityHiddenAction: VisibilityHiddenAction
     unlockAudioOnFirstUserInteraction: boolean
+    playInSilentMode: boolean
     persistVolume: boolean
     loadPlayerMode: PlayerMode
     addAudioElementsToDom: boolean
@@ -74,6 +76,7 @@ const DEFAULT_OPTIONS: ResolvedOptions = {
     visibilityWatch: false,
     visibilityHiddenAction: VISIBILITY_HIDDEN_ACTION_PAUSE,
     unlockAudioOnFirstUserInteraction: false,
+    playInSilentMode: true,
     persistVolume: true,
     loadPlayerMode: PLAYER_MODE_AUDIO,
     addAudioElementsToDom: false,
@@ -161,6 +164,8 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
             ? createAudioElementMode(graph, environment, { addAudioElementsToDom: options.addAudioElementsToDom, crossOrigin: options.crossOrigin })
             : createBufferMode(graph, isFetchMode ? createFetchLoader(environment, options.crossOrigin) : createXhrLoader(environment, options.crossOrigin))
 
+    const silentMode = createSilentMode(environment, { playInSilentMode: options.playInSilentMode, usesWebAudio: !isAudioMode })
+
     let queue: Queue<SoundRecord> = createQueue()
     const views = new Map<SoundRecord, SoundView>()
     const records = new WeakMap<SoundView, SoundRecord>()
@@ -207,8 +212,20 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
 
     const currentRecord = (): SoundRecord | null => resolveSound(queue, 'current', false)?.item ?? null
 
+    // the silent element of iOS plays while a sound plays
+    const pauseSilentModeWhenIdle = (): void => {
+        if (!queue.items.some((item) => item.state === SOUND_STATE_PLAYING || item.state === SOUND_STATE_SEEKING)) {
+            silentMode.pause()
+        }
+    }
+
     const transition = (record: SoundRecord, event: SoundEvent): void => {
         record.state = nextState(record.state, event)
+        if (record.state === SOUND_STATE_PLAYING) {
+            silentMode.play()
+        } else if (record.state === SOUND_STATE_PAUSED || record.state === SOUND_STATE_STOPPED) {
+            pauseSilentModeWhenIdle()
+        }
     }
 
     const isActive = (record: SoundRecord): boolean => record.state === SOUND_STATE_PLAYING || record.state === SOUND_STATE_PAUSED || record.state === SOUND_STATE_SEEKING
@@ -386,6 +403,15 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
     // ---- playback
 
     async function play(playOptions: PlayOptions = {}): Promise<SoundView | null> {
+        try {
+            return await playSound(playOptions)
+        } finally {
+            // a play() that didn't start its sound (not allowed, overtaken, failed)
+            pauseSilentModeWhenIdle()
+        }
+    }
+
+    async function playSound(playOptions: PlayOptions): Promise<SoundView | null> {
         ensureConnected()
         operation += 1
         const generation = operation
@@ -404,6 +430,8 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         if (previous !== null && previous !== record) {
             haltRecord(previous)
         }
+        // also during the user interaction (iOS)
+        silentMode.play()
         const { playTimeOffset } = playOptions
         if (record.state === SOUND_STATE_PLAYING || record.state === SOUND_STATE_SEEKING) {
             if (playTimeOffset !== undefined) {
@@ -585,6 +613,7 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
     const unlock = async (): Promise<void> => {
         // the audio element (iOS) and the audio context (Android, desktop)
         mode.unlock?.()
+        silentMode.unlock()
         await graph.unlock()
     }
 
@@ -785,6 +814,7 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
             detachVisibility = null
             detachUnlock?.()
             mode.dispose()
+            silentMode.dispose()
             await graph.dispose()
         },
     }

@@ -51,6 +51,7 @@ const options: PlayerOptions = {
     loadPlayerMode: modes[0],
     visibilityHiddenAction: hiddenActions[1],
     crossOrigin: 'use-credentials',
+    playInSilentMode: false,
     onError: (error: PlayerError) => {
         const code: PlayerErrorCode = error.code
         const id: SoundId | null = error.soundId

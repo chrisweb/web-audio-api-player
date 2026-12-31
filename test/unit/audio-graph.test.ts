@@ -189,3 +189,51 @@ test('a resume() while a suspend() is still pending ends with a running context 
     await graph.dispose()
     await browser.restore()
 })
+
+// the buffer sources a context started, with the node each one connected to
+function watchSilentSamples(context: AudioContext): { buffer: AudioBuffer | null, connectedTo: unknown }[] {
+    const started: { buffer: AudioBuffer | null, connectedTo: unknown }[] = []
+    const createBufferSource = context.createBufferSource.bind(context)
+    context.createBufferSource = () => {
+        const source = createBufferSource()
+        let connectedTo: unknown = null
+        const connect = source.connect.bind(source) as (destination: AudioNode) => AudioNode
+        source.connect = ((destination: AudioNode) => {
+            connectedTo = destination
+            return connect(destination)
+        }) as typeof source.connect
+        const start = source.start.bind(source)
+        source.start = (...args: Parameters<typeof source.start>) => {
+            started.push({ buffer: source.buffer, connectedTo })
+            start(...args)
+        }
+        return source
+    }
+    return started
+}
+
+test('resume() of a context that is not running starts a one sample silent buffer in the same instant: iOS opens the speaker for Web Audio only for a sound started during the user interaction', async () => {
+    const browser = installBrowser()
+    const context = new MockAudioContext() as unknown as AudioContext
+    // (the mock creates a new destination object on every access)
+    Object.defineProperty(context, 'destination', { value: context.destination })
+    const started = watchSilentSamples(context)
+    const graph = createAudioGraph(browserEnvironment(browser.globals), { ...options, audioContext: context })
+    const resuming = graph.resume()
+    // before anything awaited
+    assert.equal(started.length, 1)
+    assert.equal(started[0]?.buffer?.length, 1)
+    assert.equal(started[0]?.connectedTo, context.destination)
+    await resuming
+    // a running context needs none
+    await graph.resume()
+    await graph.unlock()
+    assert.equal(started.length, 1)
+    // unlock() of a suspended context plays it in the same instant too
+    await context.suspend()
+    const unlocking = graph.unlock()
+    assert.equal(started.length, 2)
+    await unlocking
+    await graph.dispose()
+    await browser.restore()
+})

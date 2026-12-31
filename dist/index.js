@@ -41,6 +41,11 @@ function readStorage(globals) {
         return null;
     }
 }
+function isAppleMobile(globals) {
+    var _a, _b, _c, _d;
+    const userAgent = (_b = (_a = globals.navigator) === null || _a === void 0 ? void 0 : _a.userAgent) !== null && _b !== void 0 ? _b : '';
+    return /iPad|iPhone|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && ((_d = (_c = globals.navigator) === null || _c === void 0 ? void 0 : _c.maxTouchPoints) !== null && _d !== void 0 ? _d : 0) > 1);
+}
 function browserEnvironment(globalObject = globalThis) {
     var _a;
     const globals = globalObject;
@@ -88,6 +93,19 @@ function browserEnvironment(globalObject = globalThis) {
             // during a user interaction audio is always allowed
             return ((_b = navigator === null || navigator === void 0 ? void 0 : navigator.userActivation) === null || _b === void 0 ? void 0 : _b.isActive) === true ? true : null;
         },
+        setAudioSessionType: (type) => {
+            var _a;
+            const audioSession = (_a = globals.navigator) === null || _a === void 0 ? void 0 : _a.audioSession;
+            if (audioSession === undefined) {
+                return false;
+            }
+            // (setting it again does nothing)
+            if (audioSession.type !== type) {
+                audioSession.type = type;
+            }
+            return true;
+        },
+        isAppleMobile: isAppleMobile(globals),
     };
 }
 
@@ -107,6 +125,14 @@ function createAudioGraph(environment, options) {
         return context;
     };
     const getContext = async () => contextNow();
+    // iOS sends Web Audio to the speaker only once a sound started during a user interaction,
+    // starting the context isn't enough: a sample of silence, started right away
+    const playSilentSample = (audioContext) => {
+        const source = audioContext.createBufferSource();
+        source.buffer = audioContext.createBuffer(1, 1, 22050);
+        source.connect(audioContext.destination);
+        source.start(0);
+    };
     // synchronous up to the resume() call: Safari only allows it during the user interaction
     const resume = async () => {
         const audioContext = contextNow();
@@ -119,6 +145,7 @@ function createAudioGraph(environment, options) {
         if (allowed === false) {
             throw notAllowed();
         }
+        playSilentSample(audioContext);
         const resumed = audioContext.resume().catch(() => { });
         if (allowed) {
             // starting can take a while (opening the audio output), wait for it
@@ -172,12 +199,7 @@ function createAudioGraph(environment, options) {
             }
         },
         unlock: async () => {
-            const audioContext = await resume();
-            // playing a silent sample during a user interaction unlocks audio on iOS
-            const source = audioContext.createBufferSource();
-            source.buffer = audioContext.createBuffer(1, 1, 22050);
-            source.connect(audioContext.destination);
-            source.start(0);
+            await resume();
         },
         dispose: async () => {
             if (masterGain !== null) {
@@ -466,6 +488,128 @@ function attachUnlockListeners(document, unlock, onError) {
         document.addEventListener(type, listener);
     }
     return detach;
+}
+
+function createSilentMode(environment, options) {
+    const needsElement = options.playInSilentMode && options.usesWebAudio && environment.isAppleMobile;
+    let element = null;
+    // Safari 16.4 has an audio session, iOS before it gets the silent element
+    const declare = () => {
+        const hasAudioSession = environment.setAudioSessionType(options.playInSilentMode ? 'playback' : 'ambient');
+        if (hasAudioSession || !needsElement) {
+            return null;
+        }
+        element !== null && element !== void 0 ? element : (element = createSilentElement(environment));
+        return element;
+    };
+    return {
+        play: () => {
+            var _a;
+            (_a = declare()) === null || _a === void 0 ? void 0 : _a.start();
+        },
+        pause: () => {
+            element === null || element === void 0 ? void 0 : element.stop();
+        },
+        unlock: () => {
+            var _a;
+            (_a = declare()) === null || _a === void 0 ? void 0 : _a.unlock();
+        },
+        dispose: () => {
+            element === null || element === void 0 ? void 0 : element.dispose();
+            element = null;
+        },
+    };
+}
+const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+function base64(bytes) {
+    var _a, _b;
+    let encoded = '';
+    for (let index = 0; index < bytes.length; index += 3) {
+        const count = Math.min(3, bytes.length - index);
+        const triple = (bytes[index] << 16) | (((_a = bytes[index + 1]) !== null && _a !== void 0 ? _a : 0) << 8) | ((_b = bytes[index + 2]) !== null && _b !== void 0 ? _b : 0);
+        for (let char = 0; char < 4; char++) {
+            encoded += char <= count ? BASE64.charAt((triple >> (18 - (char * 6))) & 63) : '=';
+        }
+    }
+    return encoded;
+}
+// CD quality, like unmute.js: iOS mixes the sound of Web Audio to the format of the audio
+// element that plays with it, a low quality element would lower the music's quality
+const SAMPLE_RATE = 44100;
+const CHANNELS = 2;
+const BYTES_PER_SAMPLE = 2;
+const SECONDS = 0.1;
+// a tenth of a second of silence as a WAV data URL
+function silentWavUrl() {
+    const frameSize = CHANNELS * BYTES_PER_SAMPLE;
+    const dataSize = Math.round(SAMPLE_RATE * SECONDS) * frameSize;
+    const bytes = [];
+    const text = (value) => {
+        for (const char of value) {
+            bytes.push(char.charCodeAt(0));
+        }
+    };
+    const uint16 = (value) => { bytes.push(value & 255, (value >> 8) & 255); };
+    const uint32 = (value) => { bytes.push(value & 255, (value >> 8) & 255, (value >> 16) & 255, (value >>> 24) & 255); };
+    text('RIFF');
+    uint32(36 + dataSize);
+    text('WAVE');
+    text('fmt ');
+    uint32(16);
+    // PCM
+    uint16(1);
+    uint16(CHANNELS);
+    uint32(SAMPLE_RATE);
+    uint32(SAMPLE_RATE * frameSize);
+    uint16(frameSize);
+    uint16(BYTES_PER_SAMPLE * 8);
+    text('data');
+    uint32(dataSize);
+    for (let index = 0; index < dataSize; index++) {
+        bytes.push(0);
+    }
+    return `data:audio/wav;base64,${base64(bytes)}`;
+}
+// iOS before 16.4 (no Audio Session API): its silent switch mutes Web Audio, which plays like the
+// ringer, but not an <audio> element; while one plays, the page's Web Audio plays like media too.
+// So during playback a silent element plays in a loop (the idea of unmute.js)
+function createSilentElement(environment) {
+    let element = null;
+    let playing = false;
+    const start = () => {
+        if (element === null) {
+            element = environment.createAudioElement();
+            element.loop = true;
+            element.src = silentWavUrl();
+        }
+        playing = true;
+        // without it the music plays like the ringer: no reason to stop the player
+        element.play().catch(() => { });
+    };
+    const stop = () => {
+        playing = false;
+        element === null || element === void 0 ? void 0 : element.pause();
+    };
+    return {
+        start,
+        stop,
+        unlock: () => {
+            // one that plays is unlocked
+            if (!playing) {
+                start();
+                stop();
+            }
+        },
+        dispose: () => {
+            playing = false;
+            if (element !== null) {
+                element.pause();
+                element.removeAttribute('src');
+                element.load();
+                element = null;
+            }
+        },
+    };
 }
 
 // the standard Page Visibility API only, the prefixed versions are gone (0.004% usage share)
@@ -1047,6 +1191,7 @@ const DEFAULT_OPTIONS = {
     visibilityWatch: false,
     visibilityHiddenAction: VISIBILITY_HIDDEN_ACTION_PAUSE,
     unlockAudioOnFirstUserInteraction: false,
+    playInSilentMode: true,
     persistVolume: true,
     loadPlayerMode: PLAYER_MODE_AUDIO,
     addAudioElementsToDom: false,
@@ -1119,6 +1264,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
     const mode = isAudioMode
             ? createAudioElementMode(graph, environment, { addAudioElementsToDom: options.addAudioElementsToDom, crossOrigin: options.crossOrigin })
             : createBufferMode(graph, isFetchMode ? createFetchLoader(environment, options.crossOrigin) : createXhrLoader(environment, options.crossOrigin));
+    const silentMode = createSilentMode(environment, { playInSilentMode: options.playInSilentMode, usesWebAudio: !isAudioMode });
     let queue = createQueue();
     const views = new Map();
     const records = new WeakMap();
@@ -1160,8 +1306,20 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
     };
     const viewOf = (record) => views.get(record);
     const currentRecord = () => { var _a, _b; return (_b = (_a = resolveSound(queue, 'current', false)) === null || _a === void 0 ? void 0 : _a.item) !== null && _b !== void 0 ? _b : null; };
+    // the silent element of iOS plays while a sound plays
+    const pauseSilentModeWhenIdle = () => {
+        if (!queue.items.some((item) => item.state === SOUND_STATE_PLAYING || item.state === SOUND_STATE_SEEKING)) {
+            silentMode.pause();
+        }
+    };
     const transition = (record, event) => {
         record.state = nextState(record.state, event);
+        if (record.state === SOUND_STATE_PLAYING) {
+            silentMode.play();
+        }
+        else if (record.state === SOUND_STATE_PAUSED || record.state === SOUND_STATE_STOPPED) {
+            pauseSilentModeWhenIdle();
+        }
     };
     const isActive = (record) => record.state === SOUND_STATE_PLAYING || record.state === SOUND_STATE_PAUSED || record.state === SOUND_STATE_SEEKING;
     // only a playing sound moves: paused, pause() and seeks keep the position up to date, and
@@ -1326,6 +1484,15 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
     };
     // ---- playback
     async function play(playOptions = {}) {
+        try {
+            return await playSound(playOptions);
+        }
+        finally {
+            // a play() that didn't start its sound (not allowed, overtaken, failed)
+            pauseSilentModeWhenIdle();
+        }
+    }
+    async function playSound(playOptions) {
         var _a;
         ensureConnected();
         operation += 1;
@@ -1345,6 +1512,8 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         if (previous !== null && previous !== record) {
             haltRecord(previous);
         }
+        // also during the user interaction (iOS)
+        silentMode.play();
         const { playTimeOffset } = playOptions;
         if (record.state === SOUND_STATE_PLAYING || record.state === SOUND_STATE_SEEKING) {
             if (playTimeOffset !== undefined) {
@@ -1523,6 +1692,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         var _a;
         // the audio element (iOS) and the audio context (Android, desktop)
         (_a = mode.unlock) === null || _a === void 0 ? void 0 : _a.call(mode);
+        silentMode.unlock();
         await graph.unlock();
     };
     // ---- queue
@@ -1722,6 +1892,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
             detachVisibility = null;
             detachUnlock === null || detachUnlock === void 0 ? void 0 : detachUnlock();
             mode.dispose();
+            silentMode.dispose();
             await graph.dispose();
         },
     };

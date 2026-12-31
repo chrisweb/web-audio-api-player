@@ -53,6 +53,11 @@ function watchSources() {
     wrap(HTMLMediaElement.prototype, 'play', (element) => { window.__playing.add(element) })
     wrap(HTMLMediaElement.prototype, 'pause', (element) => { window.__playing.delete(element) })
     wrap(AudioBufferSourceNode.prototype, 'start', (node) => {
+        // not the one sample of silence that unlocks audio on iOS: it never ends when a quick
+        // rebuild closes its context before the context ran
+        if (node.buffer?.length === 1) {
+            return
+        }
         window.__playing.add(node)
         node.addEventListener('ended', () => { window.__playing.delete(node) })
     })
@@ -216,6 +221,7 @@ for (const browserName of browserNames()) {
                 ['input[name="playingProgressIntervalTime"]', '400', '200', ['playingProgressIntervalTime']],
                 ['select[name="hidden"]', 'pause', '', ['visibilityWatch']],
                 ['select[name="hidden"]', 'mute', '', ['visibilityWatch', 'visibilityHiddenAction']],
+                ['input[name="playInSilentMode"]', false, true, ['playInSilentMode']],
             ]
             for (const [selector, value, reset, expected] of settings) {
                 const set = async (newValue) => {

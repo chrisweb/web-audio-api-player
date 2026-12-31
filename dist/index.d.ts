@@ -59,6 +59,7 @@ interface PlayerOptions {
     visibilityWatch?: boolean;
     visibilityHiddenAction?: VisibilityHiddenAction;
     unlockAudioOnFirstUserInteraction?: boolean;
+    playInSilentMode?: boolean;
     persistVolume?: boolean;
     loadPlayerMode?: PlayerMode;
     audioContext?: AudioContext;
