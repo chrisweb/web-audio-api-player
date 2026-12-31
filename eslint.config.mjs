@@ -15,6 +15,8 @@ export default defineConfig([
             '**/package-lock.json',
             // generated coverage report
             'coverage/',
+            // the demo page, built by npm run demo-build
+            '.demo-build/',
             // local, git-ignored folders: plans and the agent workspace
             'plans/',
             '.superpowers/',
@@ -39,6 +41,14 @@ export default defineConfig([
         name: 'project/browser-support',
         files: ['src/**/*.ts'],
         extends: [compat.configs['flat/recommended']],
+    },
+    {
+        // the demo page: plain browser code (the library itself gets its browser APIs passed in)
+        name: 'project/demo',
+        files: ['examples/demo/**/*.js'],
+        languageOptions: {
+            globals: globals.browser,
+        },
     },
     {
         // tests and configuration files run in Node, not in the browser
