@@ -216,6 +216,7 @@ for (const browserName of browserNames()) {
                 ['input[name="playingProgressIntervalTime"]', '400', '200', ['playingProgressIntervalTime']],
                 ['select[name="hidden"]', 'pause', '', ['visibilityWatch']],
                 ['select[name="hidden"]', 'mute', '', ['visibilityWatch', 'visibilityHiddenAction']],
+                ['input[name="playInSilentMode"]', false, true, ['playInSilentMode']],
             ]
             for (const [selector, value, reset, expected] of settings) {
                 const set = async (newValue) => {

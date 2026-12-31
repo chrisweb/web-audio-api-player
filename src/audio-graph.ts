@@ -46,6 +46,15 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
 
     const getContext = async (): Promise<AudioContext> => contextNow()
 
+    // iOS sends Web Audio to the speaker only once a sound started during a user interaction,
+    // starting the context isn't enough: a sample of silence, started right away
+    const playSilentSample = (audioContext: AudioContext): void => {
+        const source = audioContext.createBufferSource()
+        source.buffer = audioContext.createBuffer(1, 1, 22050)
+        source.connect(audioContext.destination)
+        source.start(0)
+    }
+
     // synchronous up to the resume() call: Safari only allows it during the user interaction
     const resume = async (): Promise<AudioContext> => {
         const audioContext = contextNow()
@@ -58,6 +67,7 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
         if (allowed === false) {
             throw notAllowed()
         }
+        playSilentSample(audioContext)
         const resumed = audioContext.resume().catch(() => {})
         if (allowed) {
             // starting can take a while (opening the audio output), wait for it
@@ -111,12 +121,7 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
             }
         },
         unlock: async () => {
-            const audioContext = await resume()
-            // playing a silent sample during a user interaction unlocks audio on iOS
-            const source = audioContext.createBufferSource()
-            source.buffer = audioContext.createBuffer(1, 1, 22050)
-            source.connect(audioContext.destination)
-            source.start(0)
+            await resume()
         },
         dispose: async () => {
             if (masterGain !== null) {

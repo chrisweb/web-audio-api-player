@@ -138,6 +138,63 @@ for (const browserName of browserNames()) {
                     assert.deepEqual(errors, [])
                 })
             }
+
+            // Playwright can't run iOS: a page that says it is an iPhone, and Safari's audio session
+            for (const mode of MODES) {
+                test(`playInSilentMode sets the audio session of the page when a sound plays, false sets it to ambient [${mode}]`, async () => {
+                    const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
+                        Object.defineProperty(Navigator.prototype, 'audioSession', { configurable: true, value: { type: 'auto' } })
+                        const { createPlayer } = await import('/player.js')
+                        const types = []
+                        for (const playInSilentMode of [true, false]) {
+                            const p = createPlayer({ loadPlayerMode: mode, persistVolume: false, playInSilentMode })
+                            const before = navigator.audioSession.type
+                            const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(2), codec: 'wav' } } })
+                            await p.play(); await waitPlaying(s)
+                            types.push([before, navigator.audioSession.type])
+                            await p.disconnect()
+                        }
+                        return types
+                    }, mode)
+                    assert.deepEqual(r, [['auto', 'playback'], ['playback', 'ambient']])
+                    assert.deepEqual(errors, [])
+                })
+            }
+
+            for (const mode of MODES.filter((mode) => mode !== AUDIO)) {
+                test(`playInSilentMode on an iPhone without an audio session (iOS before 16.4): a silent audio element plays in a loop while the sound plays [${mode}]`, async () => {
+                    const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
+                        Object.defineProperty(Navigator.prototype, 'userAgent', { configurable: true, get: () => 'Mozilla/5.0 (iPhone; CPU iPhone OS 15_8 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.6 Mobile/15E148 Safari/604.1' })
+                        const elements = []
+                        const play = HTMLMediaElement.prototype.play
+                        HTMLMediaElement.prototype.play = function () {
+                            if (!elements.includes(this)) {
+                                elements.push(this)
+                            }
+                            return play.call(this)
+                        }
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
+                        const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(3), codec: 'wav' } } })
+                        await p.play(); await waitPlaying(s); await sleep(400)
+                        const silent = elements[0]
+                        const playing = { elements: elements.length, src: silent?.src.slice(0, 22), loop: silent?.loop, paused: silent?.paused, duration: silent?.duration, error: silent?.error?.code ?? null }
+                        await p.pause()
+                        const pausedWithThePlayer = silent?.paused
+                        await p.disconnect()
+                        return { playing, pausedWithThePlayer }
+                    }, mode)
+                    assert.equal(r.playing.elements, 1)
+                    assert.equal(r.playing.src, 'data:audio/wav;base64,')
+                    assert.equal(r.playing.loop, true)
+                    // the browser decoded it: a valid WAV
+                    assert.equal(r.playing.error, null)
+                    assert.ok(Math.abs(r.playing.duration - 0.1) < 0.01, `duration ${r.playing.duration}`)
+                    assert.equal(r.playing.paused, false)
+                    assert.equal(r.pausedWithThePlayer, true)
+                    assert.deepEqual(errors, [])
+                })
+            }
         })
     }
 }

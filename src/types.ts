@@ -76,6 +76,9 @@ export interface PlayerOptions {
     visibilityHiddenAction?: VisibilityHiddenAction
     // default false
     unlockAudioOnFirstUserInteraction?: boolean
+    // default true: plays like a music app, also when the switch of an iPhone is on silent
+    // (false: the switch silences it, like the sounds of a game)
+    playInSilentMode?: boolean
     // default true
     persistVolume?: boolean
     // default PLAYER_MODE_AUDIO

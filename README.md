@@ -280,6 +280,7 @@ await player.disconnect()
 * `visibilityWatch`: [boolean] (default: false) if a sound is playing and the page gets hidden (the browser tab goes to the background, the phone gets locked), the sound gets paused or muted (depending on `visibilityHiddenAction`), and played or unmuted again when the page becomes visible, uses the [Page Visibility API](https://developer.mozilla.org/en-US/docs/Web/API/Page_Visibility_API). When your app plays, pauses, stops, mutes or unmutes while the page is hidden, the player doesn't undo that when the page shows again
 * `visibilityHiddenAction`: (default: `VISIBILITY_HIDDEN_ACTION_PAUSE`) what happens when the page gets hidden, `VISIBILITY_HIDDEN_ACTION_PAUSE` pauses the sound, `VISIBILITY_HIDDEN_ACTION_MUTE` lets it play muted
 * `unlockAudioOnFirstUserInteraction`: [boolean] (default: false) this tells the player to unlock audio on the first user interaction it notices in the page, so that you can call `play()` programmatically later, if you prefer to do it yourself use the [player function](#player-functions) `manuallyUnlockAudio()`, for more info check out the chapter ["locked audio"](#locked-audio-autoplay-and-mobile)
+* `playInSilentMode`: [boolean] (default: true) the player plays like a music app, also when the switch of an iPhone or iPad is on silent, in every player mode; set it to false and the switch silences the player, like the sounds of a game, for more info read the chapter ["the silent switch of iOS"](#the-silent-switch-of-ios)
 * `persistVolume`: [boolean] (default: true) the player saves the volume in the browser's localstorage (the key is `WebAudioAPIPlayerVolume`), when the page gets reloaded or the user comes back later, the player starts with that volume
 * `loadPlayerMode`: (default: `PLAYER_MODE_AUDIO`) how sounds get loaded and played: `PLAYER_MODE_AUDIO`, `PLAYER_MODE_AJAX` or `PLAYER_MODE_FETCH`, for more info read the [player modes explained](#player-modes-explained) chapter
 * `audioContext`: [AudioContext] (default: none) your own [AudioContext](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext), the player uses it instead of creating one and never closes it, see [advanced usage](#advanced-usage)
@@ -453,12 +454,25 @@ try {
 
 Browsers don't start audio before the user interacted with the page: desktop browsers have autoplay policies, phones are stricter. When you call `play()` from a click, audio plays just fine. When you call it before any user interaction (for example right after the page loaded), `play()` rejects with a `play_not_allowed` [error](#errors): show a play button, and play when it gets clicked.
 
-The player starts the audio context within the click that calls `play()`, even when the sound still needs to load (Safari only allows it during the click).
+The player starts the audio context within the click that calls `play()`, even when the sound still needs to load (Safari only allows it during the click). It also plays a very short silent sound within that click: iOS only sends the sound of the Web Audio API to the speaker once a sound started during a user interaction.
 
 If you want to call `play()` programmatically later, for example from a timer, audio has to be unlocked by a user interaction first, the player has two ways:
 
 * solution 1: the [player option](#player-options) `unlockAudioOnFirstUserInteraction`, set it to true and the player listens for the first user interaction in the page and unlocks audio then
 * solution 2: the [player function](#player-functions) `manuallyUnlockAudio()`, call it inside an event handler of a user interaction, for example "click", "keydown" (excluding the Escape key and possibly some keys reserved by the browser or OS), "mousedown", "pointerdown" or "pointerup" (but only if the pointerType is "mouse") and "touchend"
+
+### the silent switch of iOS
+
+The switch on the side of iPhones and iPads (silent mode) silences ringtones, alerts and the sounds of games, but not music or videos the user started. Safari counts an audio element as media, but the Web Audio API as the sound of a game: without help, `PLAYER_MODE_AJAX` and `PLAYER_MODE_FETCH` would play without sound while the switch is on silent (the time runs, nothing can be heard).
+
+With the [player option](#player-options) `playInSilentMode` (default: true) the player plays like a music app, in every player mode:
+
+* Safari 16.4 and newer (iOS 16.4): when a sound plays, the player sets the [audio session](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/audioSession) of the page to `'playback'`
+* older iOS versions don't have an audio session: in ajax and fetch mode the player plays a short silent audio element in a loop while a sound plays, it starts within the click that calls `play()` (or `manuallyUnlockAudio()`); its sound is a `data:` URL, if your page has a Content-Security-Policy it needs `media-src data:` for it
+
+With `playInSilentMode: false` the player sets the audio session to `'ambient'`, and the switch silences the player in every mode. Before iOS 16.4 the audio mode still plays while the switch is on silent, a page can't change that.
+
+No browser tells a page whether the switch is on silent (the audio context even says it is running), so the player can't tell you either: pick the behaviour that fits your app. The audio session belongs to the page, the one the player sets also applies to the other sounds of your page.
 
 ### player modes explained
 
