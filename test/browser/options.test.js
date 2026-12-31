@@ -4,6 +4,7 @@ import { MODES, BUILDS, browserNames, launch, runInPlayerPage, closePages } from
 
 const PLAYING = 'sound_state_playing'
 const PAUSED = 'sound_state_paused'
+const STOPPED = 'sound_state_stopped'
 const AUDIO = 'player_mode_audio'
 const UNLOCK_EVENTS = ['keydown', 'mousedown', 'pointerdown', 'pointerup', 'touchend']
 
@@ -135,6 +136,41 @@ for (const browserName of browserNames()) {
                     const after = await countListeners(UNLOCK_EVENTS)
                     assert.deepEqual(before, Object.fromEntries(UNLOCK_EVENTS.map((type) => [type, 1])))
                     assert.deepEqual(after, Object.fromEntries(UNLOCK_EVENTS.map((type) => [type, 0])))
+                    assert.deepEqual(errors, [])
+                })
+            }
+
+            for (const mode of MODES) {
+                test(`an injected audioContext keeps running when a sound ends, at stop() and at resetQueue(): the app's own sounds go on [${mode}]`, async () => {
+                    const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
+                        const context = new AudioContext()
+                        // a sound of the app on the same context
+                        const tone = context.createOscillator()
+                        const silence = context.createGain()
+                        silence.gain.value = 0
+                        tone.connect(silence).connect(context.destination)
+                        tone.start()
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false, audioContext: context, playNextOnEnded: false })
+                        const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(1), codec: 'wav' } } })
+                        await p.play(); await waitPlaying(s); await sleep(1500)
+                        const ended = s.state
+                        const afterEnd = context.state
+                        const before = context.currentTime
+                        await sleep(300)
+                        const clockRuns = context.currentTime > before
+                        await p.play(); await waitPlaying(s); await p.stop(); await sleep(200)
+                        const afterStop = context.state
+                        await p.play(); await waitPlaying(s); await p.resetQueue(); await sleep(200)
+                        const afterReset = context.state
+                        await p.disconnect()
+                        const afterDisconnect = context.state
+                        tone.stop()
+                        return { ended, afterEnd, clockRuns, afterStop, afterReset, afterDisconnect }
+                    }, mode)
+                    assert.equal(r.ended, STOPPED)
+                    assert.deepEqual([r.afterEnd, r.afterStop, r.afterReset, r.afterDisconnect], ['running', 'running', 'running', 'running'])
+                    assert.equal(r.clockRuns, true)
                     assert.deepEqual(errors, [])
                 })
             }

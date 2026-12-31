@@ -158,6 +158,7 @@ in version 5 the `visibilityWatch` option had no effect unless you also called `
 - `createPlayer()` throws a `PlayerError` with the code `not_supported` in a browser without the Web Audio API (version 5 threw an Error with the message "audio context is not supported by this device"), the new `isSupported()` tells before
 - `setVolume()`, `mute()`, `unMute()` and `resetQueue()` return promises
 - the prefixed Page Visibility API (`msHidden`, `webkitHidden`) is gone, the browsers that needed it are below 0.05% of the usage
+- with your own `audioContext` the player never suspends it (version 5 suspended it when a sound got stopped or the queue ended, which also stopped the other sounds of your app on it)
 - on iPhones and iPads with the switch on silent, ajax mode plays with sound (version 5 played without sound), set the new `playInSilentMode` option to false for the version 5 behaviour
 
 ## browsers

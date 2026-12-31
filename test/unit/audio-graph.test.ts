@@ -172,7 +172,8 @@ test('a browser that says audio is not allowed: resume() rejects right away', as
 test('a resume() while a suspend() is still pending ends with a running context (stop(); play() without await)', async () => {
     const browser = installBrowser()
     const context = new MockAudioContext() as unknown as AudioContext
-    const graph = createAudioGraph(browserEnvironment(browser.globals), { ...options, audioContext: context })
+    // the graph's own context (an injected one never gets suspended)
+    const graph = createAudioGraph({ ...browserEnvironment(browser.globals), createAudioContext: () => context }, options)
     await graph.resume()
     assert.equal(context.state, 'running')
     // like a browser: suspend() and resume() run in the order they were called, and the state
@@ -235,5 +236,17 @@ test('resume() of a context that is not running starts a one sample silent buffe
     assert.equal(started.length, 2)
     await unlocking
     await graph.dispose()
+    await browser.restore()
+})
+
+test('freeze() never suspends an injected context: the app may play its own sounds on it', async () => {
+    const browser = installBrowser()
+    const injected = new MockAudioContext() as unknown as AudioContext
+    const graph = createAudioGraph(browserEnvironment(browser.globals), { ...options, audioContext: injected })
+    await graph.resume()
+    await graph.freeze()
+    assert.equal(injected.state, 'running')
+    await graph.dispose()
+    assert.equal(injected.state, 'running')
     await browser.restore()
 })

@@ -2,7 +2,8 @@ import { PlayerError } from './errors.ts'
 import type { Environment } from './environment.ts'
 
 export interface AudioGraphOptions {
-    // an AudioContext of the app (custom audio graph): used, never closed
+    // an AudioContext of the app (custom audio graph): used, never suspended or closed (the app
+    // may play its own sounds on it)
     audioContext?: AudioContext
     // the gain of the master gain node when it gets created
     gain: number
@@ -108,7 +109,7 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
             }
         },
         freeze: async () => {
-            if (context !== null && context.state === 'running' && typeof context.suspend === 'function') {
+            if (context !== null && context !== options.audioContext && context.state === 'running' && typeof context.suspend === 'function') {
                 const pending = context.suspend()
                 suspending = pending
                 try {
