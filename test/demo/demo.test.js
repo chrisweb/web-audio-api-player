@@ -345,6 +345,16 @@ for (const browserName of browserNames()) {
             assert.deepEqual(errors, [])
         })
 
+        test('the source maps of the page\'s scripts load (DevTools asks for them)', async () => {
+            const { page, errors } = await openDemo(browser)
+            const statuses = await evaluateInPage(page, async () => Promise.all(['./dist/index.js.map', './waveform-visualizer/index.js.map'].map(async (url) => {
+                const response = await fetch(url)
+                return `${url} ${response.status}`
+            })))
+            assert.deepEqual(statuses, ['./dist/index.js.map 200', './waveform-visualizer/index.js.map 200'])
+            assert.deepEqual(errors, [])
+        })
+
         test('every song is credited', async () => {
             const { page, errors } = await openDemo(browser)
             const credits = await evaluateInPage(page, () => [...document.querySelectorAll('#credits li')].map((item) => ({

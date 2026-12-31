@@ -49,7 +49,7 @@
         "check-build": "es-check es2017 dist/index.js dist/index.min.js --module",
         "support": "node scripts/support-report.mjs",
         "demo-playlist": "node scripts/demo-playlist.mjs",
-        "demo-build": "node -e \"const fs = require('node:fs'); fs.rmSync('.demo-build', { recursive: true, force: true }); fs.cpSync('examples/demo', '.demo-build', { recursive: true }); fs.cpSync('dist', '.demo-build/dist', { recursive: true }); fs.mkdirSync('.demo-build/waveform-visualizer'); fs.copyFileSync('node_modules/waveform-visualizer/dist/index.js', '.demo-build/waveform-visualizer/index.js')\"",
+        "demo-build": "node -e \"const fs = require('node:fs'); fs.rmSync('.demo-build', { recursive: true, force: true }); fs.cpSync('examples/demo', '.demo-build', { recursive: true }); fs.cpSync('dist', '.demo-build/dist', { recursive: true }); fs.mkdirSync('.demo-build/waveform-visualizer'); fs.copyFileSync('node_modules/waveform-visualizer/dist/index.js', '.demo-build/waveform-visualizer/index.js'); fs.copyFileSync('node_modules/waveform-visualizer/dist/index.js.map', '.demo-build/waveform-visualizer/index.js.map')\"",
         "test-demo": "npm run demo-build && node --test --test-timeout=600000 \"test/demo/*.test.js\""
     },
     "devDependencies": {

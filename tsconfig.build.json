@@ -3,6 +3,9 @@
     "extends": "./tsconfig.json",
     "compilerOptions": {
         "types": [],
+        // the source maps of the npm package embed the TypeScript: src/ isn't in the package
+        "sourceMap": true,
+        "inlineSources": true,
         // the browser floor (.browserslistrc): ES2017 syntax and built-ins, plus
         // Promise.prototype.finally, which every browser of the floor has
         "target": "es2017",
