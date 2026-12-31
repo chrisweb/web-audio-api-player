@@ -562,7 +562,7 @@ to run a single test, use its name:
 
 ## Changelog
 
-check out the [releases page](https://github.com/chrisweb/web-audio-api-player/releases) on github
+check out the [releases page](https://github.com/chrisweb/web-audio-api-player/releases) on github, for the changes from version 5 to version 6 read the [migration guide](MIGRATION.md)
 
 ## contributing (PRs welcome)
 
