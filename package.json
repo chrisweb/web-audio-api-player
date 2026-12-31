@@ -47,7 +47,8 @@
         "test-unit": "node --test \"test/unit/**/*.test.ts\"",
         "test-coverage": "c8 --100 --all --include \"src/**\" --exclude \"src/**/types.ts\" --reporter text --reporter lcov npm run test-unit",
         "check-build": "es-check es2017 dist/index.js dist/index.min.js --module",
-        "support": "node scripts/support-report.mjs"
+        "support": "node scripts/support-report.mjs",
+        "demo-playlist": "node scripts/demo-playlist.mjs"
     },
     "devDependencies": {
         "@eslint/js": "10.0.1",
@@ -70,6 +71,7 @@
         "standardized-audio-context-mock": "10.0.1",
         "tslib": "2.9.1",
         "typescript": "6.0.3",
-        "typescript-eslint": "8.76.0"
+        "typescript-eslint": "8.76.0",
+        "waveform-data-generator": "2.0.0-beta.2"
     }
 }

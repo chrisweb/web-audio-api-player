@@ -1,0 +1,34 @@
+The songs of the demo page (examples/demo/music), with the licenses their artists give
+them on their own pages (checked on 2026-12-31).
+
+The songs are not part of the npm package, and the license of the library (MIT) does
+not apply to them.
+
+Song: Synthwave Vibe
+Artist: Meydän (https://meydan.bandcamp.com/)
+Source: https://meydan.bandcamp.com/track/synthwave-vibe
+License: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+File: music/synthwave_vibe_meydan.mp3
+Changes: re-encoded to a smaller file (mp3, 112 kbit/s)
+
+Song: Hackers
+Artist: Karl Casey @ White Bat Audio (https://whitebataudio.com/)
+Source: https://karlcasey.bandcamp.com/track/hackers
+License: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+Credit, as the artist asks: Music: 'Hackers' by Karl Casey @ White Bat Audio
+File: music/hackers_karl_casey.mp3
+Changes: re-encoded to a smaller file (mp3, 112 kbit/s)
+
+Song: Out Of Love
+Artist: Shirobon (https://shirobon.bandcamp.com/)
+Source: https://shirobon.bandcamp.com/track/out-of-love
+License: CC BY-NC-SA 4.0, https://creativecommons.org/licenses/by-nc-sa/4.0/
+File: music/out_of_love_shirobon.mp3
+Changes: re-encoded to a smaller file (mp3, 112 kbit/s)
+
+Song: City Streets 1 (Double Dragon Neon)
+Artist: Jake "virt" Kaufman (https://virt.bandcamp.com/)
+Source: https://virt.bandcamp.com/track/city-streets-1-double-dragon-1-mission-1
+License: CC BY-NC-SA 4.0, https://creativecommons.org/licenses/by-nc-sa/4.0/
+File: music/city_streets_1_virt.mp3
+Changes: re-encoded to a smaller file (mp3, 112 kbit/s)
