@@ -222,3 +222,23 @@ test('resetQueue() lets the mode release the sounds it removes', async () => {
     assert.deepEqual(stopping.control.calls.filter((call) => call.startsWith('release')), ['release a', 'release b'])
     await stopping.restore()
 })
+
+test('a batch added at the start keeps its order', async () => {
+    const t = createTestPlayer()
+    t.add('x')
+    t.player.addSoundsToQueue([
+        { soundAttributes: { id: 'a', source: { url: 'a.mp3' } }, whereInQueue: WHERE_IN_QUEUE_AT_START },
+        { soundAttributes: { id: 'b', source: { url: 'b.mp3' } }, whereInQueue: WHERE_IN_QUEUE_AT_START },
+    ])
+    assert.deepEqual(t.player.getQueue().map((sound) => sound.id), ['a', 'b', 'x'])
+    // mixed positions keep their meaning
+    t.player.addSoundsToQueue([
+        { soundAttributes: { id: 'c', source: { url: 'c.mp3' } }, whereInQueue: WHERE_IN_QUEUE_AT_START },
+        { soundAttributes: { id: 'd', source: { url: 'd.mp3' } } },
+    ])
+    assert.deepEqual(t.player.getQueue().map((sound) => sound.id), ['c', 'a', 'b', 'x', 'd'])
+    // a single prepend still goes first
+    t.player.addSoundToQueue({ soundAttributes: { id: 'e', source: { url: 'e.mp3' } }, whereInQueue: WHERE_IN_QUEUE_AT_START })
+    assert.equal(t.player.getQueue()[0]?.id, 'e')
+    await t.restore()
+})

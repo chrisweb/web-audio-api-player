@@ -10,6 +10,7 @@ import {
     SOUND_STATE_PAUSED,
     SOUND_STATE_SEEKING,
     WHERE_IN_QUEUE_AT_END,
+    WHERE_IN_QUEUE_AT_START,
 } from './constants.ts'
 import { PlayerError } from './errors.ts'
 import { browserEnvironment } from './environment.ts'
@@ -560,9 +561,16 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         const previous = currentRecord()
         let updated = queue
         const added: SoundRecord[] = []
+        // a batch added at the start keeps its order: each one goes after the previous one
+        let lastAtStart: SoundId | null = null
         for (const { soundAttributes, whereInQueue } of soundsOptions) {
             const record = createSoundRecord(soundAttributes, generateId)
-            updated = addToQueue(updated, [record], whereInQueue ?? WHERE_IN_QUEUE_AT_END)
+            const position = whereInQueue ?? WHERE_IN_QUEUE_AT_END
+            const where = position === WHERE_IN_QUEUE_AT_START && lastAtStart !== null ? { afterSoundId: lastAtStart } : position
+            updated = addToQueue(updated, [record], where)
+            if (position === WHERE_IN_QUEUE_AT_START) {
+                lastAtStart = record.id
+            }
             added.push(record)
         }
         for (const record of added) {
@@ -729,7 +737,10 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
             await unlock()
         },
         disconnect: async () => {
-            ensureConnected()
+            // a second disconnect() does nothing: React StrictMode runs cleanups twice
+            if (disconnected) {
+                return
+            }
             disconnected = true
             operation += 1
             endProgress()

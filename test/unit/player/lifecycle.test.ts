@@ -208,10 +208,13 @@ test('disconnect: no listener left, every later call fails with disconnected', a
         () => t.player.play(), () => t.player.pause(), () => t.player.stop(), () => t.player.next(), () => t.player.previous(),
         () => t.player.first(), () => t.player.last(), () => t.player.setPosition(1), () => t.player.setPositionInSeconds(1),
         () => t.player.loadSound('a'), () => t.player.resetQueue(), () => t.player.setVolume(1), () => t.player.mute(),
-        () => t.player.unMute(), () => t.player.getAudioContext(), () => t.player.manuallyUnlockAudio(), () => t.player.disconnect(),
+        () => t.player.unMute(), () => t.player.getAudioContext(), () => t.player.manuallyUnlockAudio(),
     ]) {
         await assert.rejects(call(), disconnected)
     }
+    // a second disconnect() does nothing (React StrictMode runs cleanups twice)
+    await t.player.disconnect()
+    assert.equal(t.control.calls.filter((call) => call === 'dispose').length, 1)
     assert.throws(() => t.player.addSoundToQueue({ soundAttributes: {} }), disconnected)
     assert.throws(() => t.player.addSoundsToQueue([]), disconnected)
     assert.throws(() => t.player.setVisibilityWatch(true), disconnected)

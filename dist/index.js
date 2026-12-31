@@ -97,6 +97,8 @@ function createAudioGraph(environment, options) {
     let context = (_a = options.audioContext) !== null && _a !== void 0 ? _a : null;
     let masterGain = null;
     let gain = options.gain;
+    // a suspend() that hasn't finished: the state still says running (Firefox)
+    let suspending = null;
     const contextNow = () => {
         if (context === null || context.state === 'closed') {
             context = environment.createAudioContext();
@@ -108,8 +110,9 @@ function createAudioGraph(environment, options) {
     // synchronous up to the resume() call: Safari only allows it during the user interaction
     const resume = async () => {
         const audioContext = contextNow();
-        // browsers without resume() run their context right away
-        if (audioContext.state === 'running' || typeof audioContext.resume !== 'function') {
+        // browsers without resume() run their context right away; a running context with a
+        // pending suspend() still needs resume(), the browser runs them in order
+        if ((audioContext.state === 'running' && suspending === null) || typeof audioContext.resume !== 'function') {
             return audioContext;
         }
         const allowed = environment.isAudioAllowed();
@@ -156,7 +159,16 @@ function createAudioGraph(environment, options) {
         },
         freeze: async () => {
             if (context !== null && context.state === 'running' && typeof context.suspend === 'function') {
-                await context.suspend();
+                const pending = context.suspend();
+                suspending = pending;
+                try {
+                    await pending;
+                }
+                finally {
+                    if (suspending === pending) {
+                        suspending = null;
+                    }
+                }
             }
         },
         unlock: async () => {
@@ -1487,9 +1499,16 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         const previous = currentRecord();
         let updated = queue;
         const added = [];
+        // a batch added at the start keeps its order: each one goes after the previous one
+        let lastAtStart = null;
         for (const { soundAttributes, whereInQueue } of soundsOptions) {
             const record = createSoundRecord(soundAttributes, generateId);
-            updated = addToQueue(updated, [record], whereInQueue !== null && whereInQueue !== void 0 ? whereInQueue : WHERE_IN_QUEUE_AT_END);
+            const position = whereInQueue !== null && whereInQueue !== void 0 ? whereInQueue : WHERE_IN_QUEUE_AT_END;
+            const where = position === WHERE_IN_QUEUE_AT_START && lastAtStart !== null ? { afterSoundId: lastAtStart } : position;
+            updated = addToQueue(updated, [record], where);
+            if (position === WHERE_IN_QUEUE_AT_START) {
+                lastAtStart = record.id;
+            }
             added.push(record);
         }
         for (const record of added) {
@@ -1657,7 +1676,10 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
             await unlock();
         },
         disconnect: async () => {
-            ensureConnected();
+            // a second disconnect() does nothing: React StrictMode runs cleanups twice
+            if (disconnected) {
+                return;
+            }
             disconnected = true;
             operation += 1;
             endProgress();

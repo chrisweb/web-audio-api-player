@@ -33,6 +33,8 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
     let context: AudioContext | null = options.audioContext ?? null
     let masterGain: GainNode | null = null
     let gain = options.gain
+    // a suspend() that hasn't finished: the state still says running (Firefox)
+    let suspending: Promise<void> | null = null
 
     const contextNow = (): AudioContext => {
         if (context === null || context.state === 'closed') {
@@ -47,8 +49,9 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
     // synchronous up to the resume() call: Safari only allows it during the user interaction
     const resume = async (): Promise<AudioContext> => {
         const audioContext = contextNow()
-        // browsers without resume() run their context right away
-        if (audioContext.state === 'running' || typeof audioContext.resume !== 'function') {
+        // browsers without resume() run their context right away; a running context with a
+        // pending suspend() still needs resume(), the browser runs them in order
+        if ((audioContext.state === 'running' && suspending === null) || typeof audioContext.resume !== 'function') {
             return audioContext
         }
         const allowed = environment.isAudioAllowed()
@@ -96,7 +99,15 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
         },
         freeze: async () => {
             if (context !== null && context.state === 'running' && typeof context.suspend === 'function') {
-                await context.suspend()
+                const pending = context.suspend()
+                suspending = pending
+                try {
+                    await pending
+                } finally {
+                    if (suspending === pending) {
+                        suspending = null
+                    }
+                }
             }
         },
         unlock: async () => {

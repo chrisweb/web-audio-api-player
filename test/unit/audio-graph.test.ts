@@ -168,3 +168,24 @@ test('a browser that says audio is not allowed: resume() rejects right away', as
     await graph.dispose()
     await browser.restore()
 })
+
+test('a resume() while a suspend() is still pending ends with a running context (stop(); play() without await)', async () => {
+    const browser = installBrowser()
+    const context = new MockAudioContext() as unknown as AudioContext
+    const graph = createAudioGraph(browserEnvironment(browser.globals), { ...options, audioContext: context })
+    await graph.resume()
+    assert.equal(context.state, 'running')
+    // like a browser: suspend() and resume() run in the order they were called, and the state
+    // changes only when suspend() has finished (Firefox takes a while)
+    const suspend = context.suspend.bind(context)
+    const resume = context.resume.bind(context)
+    let queue = Promise.resolve()
+    context.suspend = () => (queue = queue.then(() => new Promise((resolve) => { setTimeout(resolve, 20) })).then(() => suspend()))
+    context.resume = () => (queue = queue.then(() => resume()))
+    const freezing = graph.freeze()
+    await graph.resume()
+    await freezing
+    assert.equal(context.state, 'running')
+    await graph.dispose()
+    await browser.restore()
+})

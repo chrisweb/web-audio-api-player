@@ -145,6 +145,24 @@ for (const browserName of browserNames()) {
                     })
                 }
 
+                test(`stop() then play() without await keeps playing [${mode}]`, async () => {
+                    const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
+                        const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(3), codec: 'wav' } } })
+                        await p.play(); await waitPlaying(s); await sleep(300)
+                        // stop() suspends the audio context: a play() right after must not end up suspended
+                        void p.stop()
+                        await p.play(); await waitPlaying(s); await sleep(400)
+                        const context = await p.getAudioContext()
+                        return { ...snap(s), contextState: context.state }
+                    }, mode)
+                    assert.equal(r.state, PLAYING)
+                    assert.equal(r.contextState, 'running', JSON.stringify(r))
+                    assert.ok(near(r.t, 0.4) && near(r.real, 0.4), JSON.stringify(r))
+                    assert.deepEqual(errors, [])
+                })
+
                 test(`plays again after stop [${mode}]`, async () => {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
                         const { createPlayer } = await import('/player.js')
