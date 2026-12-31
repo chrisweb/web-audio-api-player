@@ -322,3 +322,22 @@ test('isSupported() without a browser (server side rendering) is false, it does 
     assert.equal(isSupported(), false)
     assert.equal(isSupported(PLAYER_MODE_FETCH), false)
 })
+
+test('an injected context keeps running when a sound ends, at stop() and at resetQueue(): the app may play its own sounds on it', async () => {
+    const injected = new MockAudioContext() as unknown as AudioContext
+    const t = createTestPlayer({ audioContext: injected, playNextOnEnded: false })
+    t.add('a')
+    await t.player.play()
+    assert.equal(injected.state, 'running')
+    t.control.end('a')
+    await settle()
+    assert.equal(injected.state, 'running')
+    await t.player.play()
+    await t.player.stop()
+    assert.equal(injected.state, 'running')
+    await t.player.play()
+    await t.player.resetQueue()
+    assert.equal(injected.state, 'running')
+    await t.restore()
+    assert.equal(injected.state, 'running')
+})

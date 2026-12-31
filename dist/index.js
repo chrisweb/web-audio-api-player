@@ -185,7 +185,7 @@ function createAudioGraph(environment, options) {
             }
         },
         freeze: async () => {
-            if (context !== null && context.state === 'running' && typeof context.suspend === 'function') {
+            if (context !== null && context !== options.audioContext && context.state === 'running' && typeof context.suspend === 'function') {
                 const pending = context.suspend();
                 suspending = pending;
                 try {
