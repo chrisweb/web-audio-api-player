@@ -1,5 +1,4 @@
 [![npm version](https://img.shields.io/npm/v/web-audio-api-player.svg?style=flat)](https://www.npmjs.com/package/web-audio-api-player)
-[![minified size](https://img.shields.io/bundlephobia/min/web-audio-api-player?style=flat)](https://www.npmjs.com/package/web-audio-api-player)
 [![GitHub license](https://img.shields.io/github/license/chrisweb/web-audio-api-player?style=flat)](https://github.com/chrisweb/web-audio-api-player/blob/master/LICENSE)
 
 # web audio API player
@@ -12,7 +11,10 @@
 
 This player can be added to any javascript project and extended in many ways, it is not bound to a specific UI, this player is just a core that can be used to create any kind of player you can imagine  
 
-To get started I recommend checking out the [guide to building a simple audio player UI](#guide-to-building-a-simple-audio-player-ui) in this readme, or head straight to the [player options](#player-options) and functions documentation, but also have a look at the code of the working [simple player example](examples/simple-player) that is part of this repository  
+To get started I recommend checking out the [demo page](https://chrisweb.github.io/web-audio-api-player/), then the [guide to building a simple audio player UI](#guide-to-building-a-simple-audio-player-ui) in this readme, or head straight to the [player options](#player-options) and functions documentation, but also have a look at the code of the working [simple player example](examples/simple-player) that is part of this repository  
+
+> [!IMPORTANT]  
+> version 6 is a rewrite with a new API, if you come from version 5 read the [migration guide](MIGRATION.md)
 
 If you want to help improve the documentation or contribute to this project by improving and fixing it, then first check out the [TODOs section](#todos-ideas-for-future-improvements) below, maybe there is something in the list you want to help with  
 
@@ -22,23 +24,32 @@ If you found a bug or want to request a new feature please go to the [issues pag
 
 ### Demo
 
-I use the player on my personal blog [chris.lu](https://chris.lu), there is a **"jukebox"** in the header on the top right where you can try out the player. The **source code** for my blog is on GitHub in the [chris.lu repository](https://github.com/chrisweb/chris.lu), the [player UI](https://github.com/chrisweb/chris.lu/blob/main/components/neonRoad/player/UI.tsx) is a React component in which I use the **web audio API player**
+Try the player on the **[demo page](https://chrisweb.github.io/web-audio-api-player/)**: a playlist with the three player modes, the loading and playing progress, a waveform you can click to seek, the volume, and the code for the settings you pick
+
+I also use the player on my personal blog [chris.lu](https://chris.lu), there is a **"jukebox"** in the header on the top right. The **source code** for my blog is on GitHub in the [chris.lu repository](https://github.com/chrisweb/chris.lu), the [player UI](https://github.com/chrisweb/chris.lu/blob/main/components/neonRoad/player/UI.tsx) is a React component in which I use the **web audio API player**
+
+### related projects
+
+* [waveform-visualizer](https://github.com/chrisweb/waveform-visualizer) draws the peaks of a song on a canvas and lets people seek in them, the demo page uses it ([its demo page](https://chrisweb.github.io/waveform-visualizer/))
+* [waveform-data-generator](https://github.com/chrisweb/waveform-data-generator) computes those peaks from an audio file, on the server (Node.js) ([its demo page](https://chrisweb.github.io/waveform-data-generator/))
 
 ## installation
 
 web audio API player is published to the [npm registry](https://npm.im/web-audio-api-player) so you can install it with either [npm](https://www.npmjs.com/get-npm) or [yarn](https://yarnpkg.com)  
 
-with npm:
+version 6 is a beta for now:
 
-`npm i web-audio-api-player`  
+`npm i web-audio-api-player@beta`  
 
 or with yarn:
 
-`yarn add web-audio-api-player`  
+`yarn add web-audio-api-player@beta`  
+
+it has no dependencies, it is an ES module (`import`), with its types included
 
 ## examples
 
-the best way to get started is to check out the examples folder, check out the source of [simple player example](examples/simple-player) if you want to see how to build a fully working player with UI elements of a basic audio player
+the best way to get started is the [demo page](https://chrisweb.github.io/web-audio-api-player/) (its source is in [examples/demo](examples/demo)), and the source of the [simple player example](examples/simple-player) if you want to see how to build a fully working player with UI elements of a basic audio player
 
 ## documentation
 
@@ -47,47 +58,58 @@ the best way to get started is to check out the examples folder, check out the s
 in this chapter I will try to explain how to set up the most important parts of a player, but I also recommend you have a look at the [simple player example](examples/simple-player) which is an HTML / Javascript client and has an express.js server, to demonstrate how to build an UI, you can explore and run the example locally if you want to know more about how to use this package and see a working example
 
 > [!NOTE]  
-> I will use **Typescript** in this example (in the code examples below); if you prefer to write **Javascript**, then ignore the types I import and use, meaning the `import { PlayerCore, ICoreOptions, ISoundAttributes } from 'web-audio-api-player'` import below would become `import { PlayerCore } from 'web-audio-api-player'` and later the `const options: ICoreOptions = {` options code would become `const options = {`
+> I will use **Typescript** in this example (in the code examples below); if you prefer to write **Javascript**, then ignore the types I import and use, meaning the `import { createPlayer, type PlayerOptions, type SoundAttributes } from 'web-audio-api-player'` import below would become `import { createPlayer } from 'web-audio-api-player'` and later the `const options: PlayerOptions = {` options code would become `const options = {`
 
 After having [installed](#installation) the package you need to import it, like so:
 
 ```ts
-import { PlayerCore, ICoreOptions, ISoundAttributes } from 'web-audio-api-player'
+import { createPlayer, type PlayerOptions, type SoundAttributes } from 'web-audio-api-player'
 ```
 
-what you must import is the **PlayerCore**, the other two **ICoreOptions** and **ISoundAttributes** are optional, I import those two because I write my code using typescript and want the player and sound / song options types
+what you must import is `createPlayer`, the two types `PlayerOptions` and `SoundAttributes` are optional, I import those two because I write my code using typescript and want the player and sound / song options types
 
-first we define some options for our player core:
+first we define some options for our player:
 
 ```ts
-const options: ICoreOptions = {
+const options: PlayerOptions = {
     soundsBaseUrl: '/assets/songs/',
     loopQueue: true,
 }
 ```
 
 > [!NOTE]  
-> the **soundsBaseUrl** is the first option we set, it will tell the player what the full URL for the songs source is (for example <https://www.example.com/songs/>) or if the player and songs are hosted on the same domain the path is enough, **loopQueue** by default is set to false, I enable it here, this means that at the end of a queue (a playlist) the player won't stop but instead go back to the first song and play that song
+> the `soundsBaseUrl` is the first option we set, it will tell the player what the full URL for the songs source is (for example <https://www.example.com/songs/>) or if the player and songs are hosted on the same domain the path is enough, `loopQueue` by default is set to false, I enable it here, this means that at the end of a queue (a playlist) the player won't stop but instead go back to the first song and play that song
 >
 > for a full list of all available player options check out the [player options chapter](#player-options)
 
-next we initialize the player using our options object and get a player instance in return:
+next we create the player using our options object:
 
 ```ts
-const player = new PlayerCore(options)
+const player = createPlayer(options)
+```
+
+> [!TIP]  
+> `createPlayer()` throws a `not_supported` [error](#errors) in a browser without the Web Audio API, to check before, for example to hide your player UI, use `isSupported()`:
+
+```ts
+import { isSupported } from 'web-audio-api-player'
+
+if (isSupported()) {
+    // create the player and show its UI
+}
 ```
 
 now we are going to create our first song:
 
 ```ts
-const firstSongAttributes: ISoundAttributes = {
+const firstSongAttributes: SoundAttributes = {
     source: [
         {
             url: 'mp3/song1.mp3',
             codec: 'mp3',
         },
         {
-            url: 'ogg/song2.ogg',
+            url: 'ogg/song1.ogg',
             codec: 'ogg',
             isPreferred: true,
         }
@@ -96,12 +118,12 @@ const firstSongAttributes: ISoundAttributes = {
 }
 ```
 
-the only two attributes that are mandatory are the source array and the sound id, the source only needs one entry but for demonstration purposes I added two here, the first one is the song encoded as an mp3 and the second source is the same song but this time it has is encoded using the ogg codec, a third source option is **isPreferred**, it tells the player that if the browser has support for both codecs but that it should preferably use ogg over mp3, the id can be any numeric value, it can be useful if you have additional song data stored somewhere, for example if you have the related band name info, the songs music genre and so on, for example stored in a database and want to display that data in the UI while the song is being played
+the only attribute a sound needs is its source (or an `arrayBuffer` / `audioBuffer` in the buffer modes), the source only needs one entry but for demonstration purposes I added two here, the first one is the song encoded as an mp3 and the second source is the same song but this time it has is encoded using the ogg codec, the option `isPreferred` tells the player that if the browser has support for both codecs, it should preferably use ogg over mp3. The `id` is optional (the player creates one if you don't set it), it can be any number or string, it can be useful if you have additional song data stored somewhere, for example if you have the related band name info, the songs music genre and so on, for example stored in a database and want to display that data in the UI while the song is being played
 
 > [!TIP]  
 > for a full list of all available sound attributes check out the [sound attributes chapter](#sound-attributes)
 
-after we have set the attributes for our first song we pass these attributes to the player queue:
+after we have set the attributes for our first song we pass these attributes to the player queue, what you get back is a [sound](#sounds), a read-only view of the song that always shows its current state:
 
 ```ts
 const firstSong = player.addSoundToQueue({ soundAttributes: firstSongAttributes })
@@ -110,7 +132,7 @@ const firstSong = player.addSoundToQueue({ soundAttributes: firstSongAttributes 
 if you want to you can add callbacks via the songs attributes, these callbacks will get triggered by the player when an internal event happens to let your code adapt the UI based on them, I'm going to use those callbacks with a console.log inside to demonstrate their use as I add a second song to queue:
 
 ```ts
-const secondSongAttributes: ISoundAttributes = {
+const secondSongAttributes: SoundAttributes = {
     source: [
         {
             url: 'mp3/song2.mp3',
@@ -123,8 +145,8 @@ const secondSongAttributes: ISoundAttributes = {
         }
     ],
     id: 2,
-    onLoading: (loadingProgress, maximumValue, currentValue) => {
-        console.log('onLoading (loadingProgress, maximumValue, currentValue): ', loadingProgress, maximumValue, currentValue)
+    onLoading: (loadingPercentage, total, loaded) => {
+        console.log('onLoading (loadingPercentage, total, loaded): ', loadingPercentage, total, loaded)
     },
     onPlaying: (playingPercentage, duration, playTime) => {
         console.log('onPlaying (playingPercentage, duration, playTime): ', playingPercentage, duration, playTime)
@@ -145,7 +167,7 @@ const secondSongAttributes: ISoundAttributes = {
         console.log('onEnded (willPlayNext): ', willPlayNext)
     },
     onSeeking: (seekingPercentage, duration, playTime) => {
-        console.log('onPlaying (seekingPercentage, duration, playTime): ', seekingPercentage, duration, playTime)
+        console.log('onSeeking (seekingPercentage, duration, playTime): ', seekingPercentage, duration, playTime)
     },
 }
 ```
@@ -156,12 +178,10 @@ after we have set the attributes for our second song we pass these attributes to
 const secondSong = player.addSoundToQueue({ soundAttributes: secondSongAttributes })
 ```
 
-some player options can be changed even after initialization, for example if you want to adjust the volume, you could do this:
+some player options can be changed even after the player got created, for example if you want to adjust the volume, you could do this:
 
 ```ts
-let volume = 90
-
-player.setVolume(volume)
+await player.setVolume(90)
 ```
 
 or you want to player to pause playing (or mute depending on what action you chose) the current song when the browser / app gets put into the background, then you can enable the option like this:
@@ -173,7 +193,9 @@ player.setVisibilityWatch(true)
 to change what happens when the visibility API detects that the player is hidden, you can use the following setter:
 
 ```ts
-player.setVisibilityHiddenAction(PlayerCore.VISIBILITY_HIDDEN_ACTION_PAUSE) // or PlayerCore.VISIBILITY_HIDDEN_ACTION_MUTE
+import { VISIBILITY_HIDDEN_ACTION_PAUSE } from 'web-audio-api-player'
+
+player.setVisibilityHiddenAction(VISIBILITY_HIDDEN_ACTION_PAUSE) // or VISIBILITY_HIDDEN_ACTION_MUTE
 ```
 
 or you want the queue to make a loop when the last song in the player queue (your playlist) finishes playing, then you would enable / disable it like this:
@@ -186,7 +208,7 @@ player.setLoopQueue(true)
 > all of these setters have a corresponding getter, so if you want to now what the current value is, for example if you want to know what the current volume is set to:
 
 ```ts
-const volume = player.getVolume(volume)
+const volume = player.getVolume()
 ```
 
 now it is time to build your player UI, if you want a good example of such an UI check out the [simple player example](examples/simple-player)
@@ -199,15 +221,20 @@ first thing we need is an play button (of course you can use any element you wan
 </button>
 ```
 
-and then you listen for the onclick, when the onclick gets triggered you tell the player to start playing (if nothing is defined it will play the first song in the queue by default):
+and then you listen for the click, when the click happens you tell the player to start playing (if nothing is defined it will play the first song in the queue by default), `play()` returns a promise that resolves once the song really plays, and rejects with a [player error](#errors) when it can't:
 
 ```ts
-const playButton = document.getElementById('playButton');
+const playButton = document.getElementById('playButton')
 playButton.addEventListener('click', (event) => {
-    event.preventDefault();
-    player.play()
+    event.preventDefault()
+    player.play().catch((error) => {
+        console.error(error.code, error.message)
+    })
 })
 ```
+
+> [!IMPORTANT]  
+> browsers only start audio after the user interacted with the page, so call `play()` from a click (or another user interaction), see [locked audio](#locked-audio-autoplay-and-mobile)
 
 here is another example from a react component I use for my blog [chris.lu source on github](https://github.com/chrisweb/chris.lu):
 
@@ -221,42 +248,53 @@ and here is the click handler I have in my react component, which tells the play
 
 ```ts
 const onClickPlayHandler = () => {
-    player.play()
+    player.play().catch(console.error)
 }
 ```
 
-One last tip, when you want to change the position of the song, for example when someone uses the range slider of your player UI, then it is best to not stop (or pause) the song and then use play() to resume playing at a certain position, instead the easiest way is just to call the **setPosition** method of the player:
+One last tip, when you want to change the position of the song, for example when someone uses the range slider of your player UI, then it is best to not stop (or pause) the song and then use play() to resume playing at a certain position, instead the easiest way is just to call the `setPosition` method of the player:
 
 ```ts
 const onChangePositionHandler = (positionInPercent: number): void => {
-    player.setPosition(positionInPercent)
+    player.setPosition(positionInPercent).catch(console.error)
 }
+```
+
+and when the component goes away (in react: when it unmounts), call `disconnect()` to stop the player and remove everything it added to the page:
+
+```ts
+await player.disconnect()
 ```
 
 ### player options
 
 > [!TIP]  
-> if you use typescript, import the **ICoreOptions** interface along with the playerCore, this makes it a lot easier to see what player options are available and what the type of each value is
+> if you use typescript, import the `PlayerOptions` type, this makes it a lot easier to see what player options are available and what the type of each value is
 
-* volume: [number] (default: 80) the current playback volume
-* loopQueue: [boolean] (default: false) after the last sound in the queue has finished to play should the player do a loop and continue to play by playing the first sound or stop playing
-* soundsBaseUrl: [string] (default: '') the base url for the location of the sounds
-* playingProgressIntervalTime: [number] (default: 200) the interval in milliseconds at which the player should trigger a sounds **onPlaying** callback which will tell you the playing progress in percent, this value is a minimum value because the player uses the [requestAnimationFrame](https://developer.mozilla.org/en-US/docs/Web/API/window/requestAnimationFrame) internally, meaning that if the browser is very busy it might take a bit longer than the defined interval time before the progress value is being reported, this helps to prevent that your UI uses resources that are needed more urgently somewhere else
-* playNextOnEnded: [boolean] (default: true) when a sound or song finishes playing should the player play the next sound that is in the queue or just stop playing
-* stopOnReset: [boolean] (default: true) when the queue gets reset and a sound is currently being played, should the player stop or continue playing that sound
-* visibilityWatch: [boolean] (default: false) tells the player that if a sound is playing and the visibility API triggers a visibility change event, then the sound should get paused or muted (depending on what action is set to get executed on visibility is hidden), uses the [Page Visibility API](https://developer.mozilla.org/en-US/docs/Web/API/Page_Visibility_API) internally
-* visibilityHiddenAction: [typeVisibilityHiddenAction] (default: VISIBILITY_HIDDEN_ACTION_PAUSE) chose what action should get executed on visibility is hidden, if set to **VISIBILITY_HIDDEN_ACTION_PAUSE** the sound will get paused on visibility hidden and will start playing again when the visibility API triggers an event that tells the player that it is visible again, if set to **VISIBILITY_HIDDEN_ACTION_MUTE** the song will continue to play but the player will get muted on visibility hidden and unmuted when it becomes visible again
-* unlockAudioOnFirstUserInteraction: [boolean] (default: false) this tells the player to attempt to unlock audio as soon as possible, so that you can call the player play() method programmatically at any time, if you don't want to the player to handle this part and prefer to do it manually then you can use the [player function](#player-functions) called **manuallyUnlockAudio()**, for more info about this check out the chapter ["locked audio on mobile"](#locked-audio-on-mobile)
-* persistVolume: [boolean] (default: true) if this value is set to true the player will use the localstorage of the browser and save the value of the volume (localstorage entry key is **WebAudioAPIPlayerVolume**), if the page gets reloaded or the user comes back later the player will check if there is a value in the localstorage and automatically set the player volume to that value
-* loadPlayerMode: [typePlayerModes] (default: PLAYER_MODE_AUDIO) this is a constant you can import from player, currently you can choose between two modes, [PLAYER_MODE_AUDIO](#player-modes-explained) which uses the audio element to load sounds via the audio element and [PLAYER_MODE_AJAX](#player-modes-explained) to load sounds via the web audio API, for more info about the modes read the [player modes explained](#player-modes-explained) chapter
-* audioContext: [AudioContext] (default: null) a custom [audiocontext](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext) you inject to replace the default audiocontext of the player
-* addAudioElementsToDom: [boolean] (default: false) when audio elements get created, they are by default offscreen (not added to the DOM), if you want the audio elements to be added to the DOM set this option to true
-* volumeTransitionTime: [number] (default: 100) value in milliseconds, by default the volume if changed will not go instantly from the old value to the new value but there is transition where it fades from current to new value, use this option to increase or decrease the transition duration
+* `volume`: [number] (default: 80) the playback volume, from 0 to 100
+* `loopQueue`: [boolean] (default: false) after the last sound in the queue has finished to play should the player do a loop and continue to play by playing the first sound or stop playing
+* `soundsBaseUrl`: [string] (default: '') the base url for the location of the sounds, it gets put in front of the url of every source
+* `playingProgressIntervalTime`: [number] (default: 200) the interval in milliseconds at which the player should trigger a sounds `onPlaying` callback which will tell you the playing progress in percent, this value is a minimum value because the player uses the [requestAnimationFrame](https://developer.mozilla.org/en-US/docs/Web/API/window/requestAnimationFrame) internally, meaning that if the browser is very busy it might take a bit longer than the defined interval time before the progress value is being reported, this helps to prevent that your UI uses resources that are needed more urgently somewhere else
+* `playNextOnEnded`: [boolean] (default: true) when a sound or song finishes playing should the player play the next sound that is in the queue or just stop playing
+* `stopOnReset`: [boolean] (default: true) when the queue gets reset (`resetQueue()`) and a sound is currently being played, should the player stop it, or continue playing it as the only sound of the new queue
+* `visibilityWatch`: [boolean] (default: false) if a sound is playing and the page gets hidden (the browser tab goes to the background, the phone gets locked), the sound gets paused or muted (depending on `visibilityHiddenAction`), and played or unmuted again when the page becomes visible, uses the [Page Visibility API](https://developer.mozilla.org/en-US/docs/Web/API/Page_Visibility_API). When your app plays, pauses, stops, mutes or unmutes while the page is hidden, the player doesn't undo that when the page shows again
+* `visibilityHiddenAction`: (default: `VISIBILITY_HIDDEN_ACTION_PAUSE`) what happens when the page gets hidden, `VISIBILITY_HIDDEN_ACTION_PAUSE` pauses the sound, `VISIBILITY_HIDDEN_ACTION_MUTE` lets it play muted
+* `unlockAudioOnFirstUserInteraction`: [boolean] (default: false) this tells the player to unlock audio on the first user interaction it notices in the page, so that you can call `play()` programmatically later, if you prefer to do it yourself use the [player function](#player-functions) `manuallyUnlockAudio()`, for more info check out the chapter ["locked audio"](#locked-audio-autoplay-and-mobile)
+* `persistVolume`: [boolean] (default: true) the player saves the volume in the browser's localstorage (the key is `WebAudioAPIPlayerVolume`), when the page gets reloaded or the user comes back later, the player starts with that volume
+* `loadPlayerMode`: (default: `PLAYER_MODE_AUDIO`) how sounds get loaded and played: `PLAYER_MODE_AUDIO`, `PLAYER_MODE_AJAX` or `PLAYER_MODE_FETCH`, for more info read the [player modes explained](#player-modes-explained) chapter
+* `audioContext`: [AudioContext] (default: none) your own [AudioContext](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext), the player uses it instead of creating one and never closes it, see [advanced usage](#advanced-usage)
+* `addAudioElementsToDom`: [boolean] (default: false) in audio mode, the player's audio element is by default not added to the DOM, set this option to true to add it
+* `volumeTransitionTime`: [number] (default: 100) value in milliseconds, a volume change doesn't jump from the old value to the new one, it fades over this time
+* `crossOrigin`: [string] (default: 'anonymous') the [crossorigin](https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/crossorigin) setting for sounds on another domain: `'anonymous'` (no cookies) or `'use-credentials'` (sends cookies), it applies to the audio element, to `XMLHttpRequest` (`withCredentials`) and to fetch (`credentials`), the server of the sounds needs to answer with the matching CORS headers
+* `onError`: [function] (optional) `(error: PlayerError) => void`, gets the [errors](#errors) that happen outside of a call you await, for example when the player plays the next song after the end of one, or plays again when the page becomes visible
+* `onVolumeChange`: [function] (optional) `(volume: number, isMuted: boolean) => void`, called after `setVolume()`, `mute()` and `unMute()`
+* `onCurrentSoundChange`: [function] (optional) `(sound, previousSound) => void`, called when another sound becomes the current one (`sound` is null when the queue got empty)
+* `onQueueChange`: [function] (optional) `(queue) => void`, called with the sounds of the queue when sounds get added or the queue gets reset
 
 ### player functions
 
 > [!TIP]  
-> all player functions return a promise, I recommend using a try catch and await the promise or call promise.catch to fetch eventual errors thrown by the player, like so:
+> the functions that change the playback return a promise, it resolves once the change has happened and rejects with a [player error](#errors) when it can't, I recommend to await it in a try catch or to use promise.catch, like so:
 
 ```ts
 async function foo(): Promise<void> {
@@ -280,30 +318,28 @@ function bar(): void {
 bar()
 ```
 
-* play() [optional property IPlayOptions] (default {}) **starts playback** of a sound, returns a promise that when resolved returns the current sound
+when a newer call takes over before an older one has finished (a `next()` while the previous song still loads), the older promise resolves without doing anything, the last call wins (also a `setPosition()` while `play({ playTimeOffset })` still loads the sound)
 
-```ts
-IPlayOptions {
-    whichSound: accepted values: song ID (number or string) OR one of these 4 constants: PlayerCore.PLAY_SOUND_NEXT, PlayerCore.PLAY_SOUND_PREVIOUS, PlayerCore.PLAY_SOUND_FIRST, PlayerCore.PLAY_SOUND_LAST
-    playTimeOffset: the time at which you want the sound to start (in seconds), usually the song would start at zero but if you set this it will start at playTimeOffset
-}
-```
+* `isSupported(loadPlayerMode?)` (a function you import, not a player function) is false where `createPlayer()` would throw a `not_supported` error (no Web Audio API, no audio element in audio mode, no fetch in fetch mode) and where there is no browser at all (server side rendering), `loadPlayerMode` is `PLAYER_MODE_AUDIO` by default; with your own `audioContext` a player works without the Web Audio check
+
+* `play(playOptions?)` **starts playback** of a sound, resolves with the sound once it really plays (null when the queue is empty), the play options are both optional:
+  * `whichSound`: the id of a sound in the queue, or one of the constants `PLAY_SOUND_NEXT`, `PLAY_SOUND_PREVIOUS`, `PLAY_SOUND_FIRST`, `PLAY_SOUND_LAST` (by default the current sound)
+  * `playTimeOffset`: the time at which you want the sound to start (in seconds), usually the song would start at zero, or where it got paused, but if you set this it will start at playTimeOffset
 
 > [!NOTE]  
-> the playTimeOffset (if set) will always get honored, so if you want to resume after a pause don't set the playTimeOffset, if playTimeOffset is set the song will start at the specified position, if no playTimeOffset is set the player will use the songs playTime value, which is 0 for a song that gets played for the first time or a value > 0 for a song that was paused
+> the playTimeOffset (if set) will always get honored, so if you want to resume after a pause don't set the playTimeOffset, if playTimeOffset is set the song will start at the specified position, if no playTimeOffset is set the player will use the songs position, which is 0 for a song that gets played for the first time or a value > 0 for a song that was paused
 
-* pause() **pauses playback**, returns a promise that when resolved returns the current sound
-* stop() **stops playback**, returns a promise that when resolved returns the current sound
-* next() used to play the **next** sound from the internal queue, returns a promise that when resolved returns the current sound
-* previous() used to play the **previous** sound from the internal queue, returns a promise that when resolved returns the current sound
-* first() used to play the **first** sound from the internal queue, returns a promise that when resolved returns the current sound
-* last() used to play the **last** sound from the internal queue, returns a promise that when resolved returns the current sound
-* addSoundToQueue() [ISoundsQueueOptions] (default { soundAttributes, whereInQueue? }) adds a new sound to the queue, it returns a sound (ISound) object
-  * addSoundToQueue has a single parameter **soundsQueueOptions** is an object of type ISoundsQueueOptions, it has two properties **soundAttribtes** (object) and **whereInQueue** (string)
-  * the soundAttribtes property you probably want to set is **source**, source is either a single ISoundSource object or an array of ISoundSource objects and the second property you may want to set is **id** (string or number), if you set it you will be able to play sounds by id, however if you don't set it the player will create an id
-  * an ISoundSource object has two required properties **url** (string) and a **codec** (string), the third property **isPreferred** is optional, it can be used to tell the player which source is preferred (if you set two sources, one with the codec mp3 and another source for that same song but with the codec ogg and both codecs are supported then the player will take the one that is marked as preferred and if none is marked as preferred it will take the first one that has a codec which is supported)
-  * the other property **whereInQueue** is optional and tells the player to put the sound at the beginning or the end of the queue, use the constants PlayerCore.WHERE_IN_QUEUE_AT_START or PlayerCore.WHERE_IN_QUEUE_AT_END, if you don't specify a constant the sound will be put at the end of the queue
-  * for some sample code check out [building a simple player guide](#guide-to-building-a-simple-audio-player-ui) or for a working example have a look at [simple player example](./examples/simple-player/README.md) source code in the file bootstrap.ts, or use this basic example to get started:
+* `pause()` **pauses playback**, resolves with the current sound
+* `stop()` **stops playback**, resolves with the current sound
+* `next()` plays the **next** sound of the queue, resolves with that sound (null at the end of the queue, unless `loopQueue` is on)
+* `previous()` plays the **previous** sound of the queue, resolves with that sound (null at the start of the queue, unless `loopQueue` is on)
+* `first()` plays the **first** sound of the queue, resolves with that sound
+* `last()` plays the **last** sound of the queue, resolves with that sound
+* `setPosition(percent)` moves the position of the current sound, in percent (0 to 100), when the duration of the sound isn't known yet (no `duration` attribute, not loaded yet) the sound gets loaded first, resolves when the position is set
+* `setPositionInSeconds(seconds)` moves the position of the current sound, in seconds, resolves when the position is set
+* `addSoundToQueue(soundsQueueOptions)` adds a sound to the queue and returns it (a [sound](#sounds)), the options:
+  * `soundAttributes`: the [sound attributes](#sound-attributes)
+  * `whereInQueue` (optional): `WHERE_IN_QUEUE_AT_END` (default), `WHERE_IN_QUEUE_AT_START`, or `{ afterSoundId: id }` to put it after another sound
 
 ```ts
 const mySoundAttributes = {
@@ -313,113 +349,153 @@ const mySoundAttributes = {
 player.addSoundToQueue({ soundAttributes: mySoundAttributes })
 ```
 
-* resetQueue() (or reset()) removes all sounds from the queue
-* getQueue() returns the an array of sounds currently in the queue
-* setVolume(volume: number) sets to the volume in percent, so a number ranging from 0 to 100
-* getVolume() returns the current volume
-* setLoopQueue(loppQueue: boolean) to let the player know it should loop the queue, meaning that after the last song in the queue finished playing it will play the first sound in the queue, set to false to just stop at the last song in queue
-* getLoopQueue() get the current boolean value to which **loopQueue** is set
-* mute() sets the volume to 0
-* unMute() resets the volume to its previous value
-* isMuted() a boolean value, true if the volume is currently muted else false
-* setPosition(soundPositionInPercent: number) used to change the position of the song that is currently playing in percent, so a number ranging from 0 to 100, returns a promise
-* setPositionInSeconds(soundPositionInSeconds: number): used to change the position of the song that is currently playing in seconds, the number should be smaller than the duration of the song, returns a promise
-* setVisibilityWatch(visibilityWatch: boolean) a boolean value to change the **visibilityWatch** option of the player, if true the player will be paused / muted when the visibility API [MDN visibility API](https://developer.mozilla.org/en-US/docs/Web/API/Page_Visibility_API) triggers an event that tells the player that the browser / app is in the background, will start playing again or get unmuted when the visibility API notices that the browser is in the foreground again, if false visibility changes will get ignored by the player
-* getVisibilityWatch() get the current boolean value that is set for the **visibilityWatch** option
-* setVisibilityHiddenAction(visibilityHiddenAction: typeVisibilityHiddenAction) change what action will get executed when the visibility API detects that the player is hidden / visible again, see [player option](#player-options) for more details
-* getVisibilityHiddenAction() get the current action that is set for the **visibilityHiddenAction** option
-* disconnect() disconnects the player and destroys all songs in the queue, this function should get called for example in react when a component unmounts, call this function when you don't need the player anymore to free memory
-* getAudioContext() get the current audioContext that is being used by the player [MDN audiocontext](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext)
-* getCurrentSound() returns the current sound, can be useful if you want to do things in your UI like getCurrentSound().getLoop() to check if the loop feature is on or off for the current song
-* manuallyUnlockAudio() this method can be used on mobile to unlock audio, you need to call this function inside an event handler that got triggered by the user, so for example an "onClick" event could call this function to unlock audio, calling this function programmatically without any user interaction will not unlock audio, an alternative if you don't want to implement this yourself is to enable the [player option](#player-options) called **unlockAudioOnFirstUserInteraction**, for more info about this check out the chapter ["locked audio on mobile"](#locked-audio-on-mobile)
-* loadSound(sound: ISound, afterLoadingAction?: typeAfterLoadingAction) this method can be used to load a given sound, the second parameter **afterLoadingAction** is optional, if the afterLoadingAction is set to **PlayerCore.AFTER_LOADING_SEEK** then after the loading is done the sound will seek to a position defined by **sound.seekPercentage** or if set to **PlayerCore.AFTER_LOADING_PLAY** then the song will start playing after the loading has finished, if not set the sound will just get loaded, this is a helper function you don't need to trigger it manually if you have no use case that requires it, if you use play() instead then loadSound will get called automatically (with afterLoadingAction set to play) and if you use setPostion before the sound started playing then loadSound will get called automatically (with afterLoadingAction set to seek), loadSound is useful if you want to get the sound duration before the song is actually playing (as long as a sound is not loaded it's duration is not defined)
+* `addSoundsToQueue(soundsQueueOptionsList)` adds several sounds at once (in their order, also at the start of the queue), returns them, if one of them is invalid none gets added
+* `resetQueue()` removes all sounds from the queue (with `stopOnReset` set to false, a sound that plays keeps playing as the only sound of the new queue), sounds you add right after the call belong to the new queue
+* `getQueue()` returns the sounds of the queue
+* `getCurrentSound()` returns the current sound, or null, useful if you want to do things in your UI like `getCurrentSound()?.getLoop()` to check if the loop feature is on or off for the current song
+* `loadSound(sound, afterLoadingAction?)` loads a sound (a sound or its id) without playing it, useful to know its duration early, `afterLoadingAction` (optional) is `AFTER_LOADING_PLAY` (play it once loaded) or `AFTER_LOADING_SEEK` (go to its `seekPercentage`), in audio mode the player has only one audio element: loading another sound stops the current one
+* `setVolume(volume)` sets the volume in percent (0 to 100), resolves with the new volume, while muted the new volume gets saved and applies when you unmute
+* `getVolume()` returns the volume (also while muted, use `isMuted()` to know whether it is muted)
+* `mute()` mutes the player
+* `unMute()` unmutes the player, at the volume it has
+* `isMuted()` true if the player is muted
+* `setLoopQueue(loopQueue)` and `getLoopQueue()` change and read the `loopQueue` option
+* `setVisibilityWatch(visibilityWatch)` and `getVisibilityWatch()` change and read the `visibilityWatch` option
+* `setVisibilityHiddenAction(action)` and `getVisibilityHiddenAction()` change and read the `visibilityHiddenAction` option
+* `getAudioContext()` returns the [AudioContext](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext) of the player (it creates it when there is none yet), before the first user interaction it can still be suspended
+* `manuallyUnlockAudio()` unlocks audio, call it inside an event handler of a user interaction (a click for example), see ["locked audio"](#locked-audio-autoplay-and-mobile)
+* `disconnect()` stops the player, removes every listener it added to the page and frees its resources, call it when you don't need the player anymore (in react: when the component unmounts), calling it again does nothing; afterwards the functions that act (`play()`, `setVolume()`, `addSoundToQueue()`, ...) reject or throw a `disconnected` error, the getters (`getQueue()`, `getVolume()`, ...) keep answering
 
 ### sound attributes
 
 > [!TIP]  
-> if you use typescript, import the **ISoundAttributes** interface along with the playerCore, this makes it a lot easier to see what sound attributes are available and what the type of each value is
+> if you use typescript, import the `SoundAttributes` type, this makes it a lot easier to see what sound attributes are available and what the type of each value is
 
 **sound options:**
 
-* source: [(ISoundSource)[] | ISoundSource] (optional if an AudioBuffer or ArrayBuffer is provided instead else mandatory) a single sound source or an array of sound sources, an **ISoundSource** object consists of 3 values:
-  * **url** [string] is the base url defined in the player options + the path defined here or you add the full url here, the URL will get used by the player to load the sound when needed
-  * **codec** [string] the codec that got used to encode the sound, this allowed the player to check if that codec is supported by the browser and it also allows the player to decide which source to use if multiple sources have been defined
-  * **isPreferred** [boolean] (optional) the player will use the first source that has a codec this is supported by the browser, if more than one codec is supported it will take the source that is marked as **isPreferred**
-* id: [number | string] (optional, if none is set the player will generate one) unique id for the sound, can be used as a reference to link sound data which is not part of the sound object itself to an external source, for example if you have sound info stored in a database, set the sound id to the database id and you have a link between the two, it also allows you to call the player.play function using the sound id as argument to play that sound
-* loop: [boolean] (optional, default false) if the sound playback should loop when it reaches the end of sound
-* audioBuffer: [AudioBuffer] (optional) if you want to inject your own custom [AudioBuffer](https://developer.mozilla.org/en-US/docs/Web/API/AudioBuffer) to be used instead of the default one the player will create
-* arrayBuffer: [ArrayBuffer] (optional) if you want to inject your own custom [ArrayBuffer](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/ArrayBuffer) to be used instead of the default one the player will create
-* duration: [number] (optional) if you know the duration of the sound and want to tell the player about it early, in [PLAYER_MODE_AJAX](#player-modes-explained) the player will need to wait for the sound to be fully loaded until it can determine the duration
-* seekPercentage: [number] (optional) a value in percent used by the player loadSound function, if the second parameter of loadSound is set to **PlayerCore.AFTER_LOADING_SEEK** then after loading the sound will seek to the **seekPercentage** value
+* `source`: (needed, unless you give an `arrayBuffer` or an `audioBuffer` in a buffer mode) a single sound source or an array of sound sources, a source has 3 values:
+  * `url` [string] the url of the sound, `soundsBaseUrl` gets put in front of it, the player uses it to load the sound when needed
+  * `codec` [string] (optional) the codec of the sound file, one of `mp3`, `ogg`, `oga`, `opus`, `wav`, `aac`, `m4a`, `m4p`, `caf`, `webm`, `weba`, `flac`, the player asks the browser whether it can play it, a source without codec counts as playable
+  * `isPreferred` [boolean] (optional) the player takes the first source that the browser can play, unless another playable source is marked as `isPreferred`
+* `id`: [number | string] (optional, the player creates one if you don't set it) a unique id for the sound, use it to play a sound by its id, or to link it to your own data (for example the id of the song in your database)
+* `loop`: [boolean] (optional, default false) if the sound should start again when it reaches its end
+* `gain`: [number] (optional, default 1) the loudness of this sound on top of the player volume, 1 changes nothing, 0.5 is half as loud
+* `audioBuffer`: [AudioBuffer] (optional, buffer modes) an [AudioBuffer](https://developer.mozilla.org/en-US/docs/Web/API/AudioBuffer) you decoded yourself, the player plays it without loading anything
+* `arrayBuffer`: [ArrayBuffer] (optional, buffer modes) an [ArrayBuffer](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/ArrayBuffer) of the sound file you loaded yourself, the player decodes it
+* `duration`: [number] (optional) the duration in seconds, if you know it, the player uses it instead of waiting for the sound to load
+* `seekPercentage`: [number] (optional) the position (in percent) `loadSound(sound, AFTER_LOADING_SEEK)` goes to once the sound is loaded
 
 **sound callbacks:**
 
-* onLoading(loadingPercentage, total, loaded): [function] (optional) a callback function that will get triggered at intervals during the loading process of a sound, the interval duration can be changed using the [player option "playingProgressIntervalTime"](#player-options), the callback has three parameters, **loadingPercentage** is the percentage that has been loaded so far (number ranging from 0 to 100)
-  * if the player mode is [PLAYER_MODE_AUDIO](#player-modes-explained), then **total** is an integer telling you the total song duration in seconds ([MDN HTMLMediaElement duration](https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement/duration)), **loaded** is an integer that tells you the amount that already got loaded (buffered end) in seconds ([MDN HTMLMediaElement timerange end](https://developer.mozilla.org/en-US/docs/Web/API/TimeRanges/end)), if you prefer to use the raw values I recommend you use the **sound.audioElement.buffered** and read them periodically yourself
-  * if the player mode is [PLAYER_MODE_AJAX](#player-modes-explained), then **total** is an integer telling you the total bytes that will get loaded ([MDN ProgressEvent total](https://developer.mozilla.org/en-US/docs/Web/API/ProgressEvent/total)), **loaded** is an integer that tells you the amount of bytes that already got loaded ([MDN ProgressEvent loaded](https://developer.mozilla.org/en-US/docs/Web/API/ProgressEvent/loaded))
-* onPlaying(playingPercentage, duration, playTime)): [function] (optional) a callback function that will get triggered at intervals while the sound is playing, the callback has three parameters, **playingPercentage** is the percentage that has been played so far (number ranging from 0 to 100), **duration** is the total song duration, playTime is the current time in seconds that have been played
-* onEnded(willPlayNext): [function] (optional) a callback function that will get triggered when the end of the sound is reached, returns one parameter **willPlayNext** which is a boolean, true if there is a next song in the internal queue that will get played or false if no next sound will get played
-* onStarted(playTimeOffset): [function] (optional) a callback function that will get triggered when the sound playback starts, returned value is the playTimeOffset of the song, usually playTimeOffset is zero unless you explicitly set it to be something else
-* onStopped(playTime): [function] (optional) a callback function that will get triggered when the sound playback is stopped (the difference between pause and stop is that stop will free the resources needed to play a song), returns one parameter **playTime** which is the current sound position in seconds
-* onPaused(playTime): [function] (optional) a callback function that will get triggered when the sound playback is being paused (use pause instead of stop if there is a reason to assume that the playback will be resumed at anytime, if this can't be assumed it is recommended to call stop), returns one parameter **playTime** which is the current sound position in seconds
-* onResumed(playTime): [function] (optional) a callback function that will get triggered when the sound playback gets resumed after if got set to pause, returns one parameter **playTime** which is the current sound position in seconds
+* `onLoading(loadingPercentage, total, loaded)`: [function] (optional) called while the sound loads, `loadingPercentage` goes from 0 to 100
+  * in audio mode `total` is the duration of the sound in seconds and `loaded` the end of the buffered part in seconds, the element keeps loading after it can play, so the callback reports until the whole file is there; for the exact buffered ranges read `sound.audioElement.buffered`
+  * in ajax and fetch mode `total` is the size of the file in bytes and `loaded` the bytes loaded so far, the last call reports 100%; in fetch mode, when the server compresses the transfer, the browser counts the decompressed bytes, which are more than the `Content-Length` says: then `loaded` is bigger than `total` and the percentage stays at 100
+* `onPlaying(playingPercentage, duration, playTime)`: [function] (optional) called at intervals (`playingProgressIntervalTime`) while the sound plays, `playingPercentage` from 0 to 100, `duration` and `playTime` in seconds
+* `onSeeking(seekingPercentage, duration, playTime)`: [function] (optional) called when the position of the sound changes (`setPosition()`, `setPositionInSeconds()`, a `playTimeOffset` while the sound plays)
+* `onStarted(playTimeOffset)`: [function] (optional) called when the sound starts playing (for the first time, or again after it got stopped or reached its end; after a pause `onResumed` gets called instead)
+* `onPaused(playTime)`: [function] (optional) called when the sound gets paused, `playTime` is the position in seconds
+* `onResumed(playTime)`: [function] (optional) called when the sound plays again after a pause (not after a seek)
+* `onStopped(playTime)`: [function] (optional) called when the sound gets stopped while it played, was paused or seeking (switching to another sound doesn't call it)
+* `onEnded(willPlayNext)`: [function] (optional) called when the sound reaches its end, `willPlayNext` is true when the player will play the next sound of the queue
 
-### sound functions
+an exception thrown by one of your callbacks doesn't break the player, it shows up in the console like an uncaught error
 
-* getCurrentTime() returns the current playTime
-* getDuration() returns the duration of the sound
-* setDuration(duration: number) you can set the duration of a sound manually, this avoids having to wait for the sound to be loaded to know it's duration, might be useful depending on the kind of UI you are building
-* setLoop(loop: boolean) allows you to change the initial value for "loop sound", by default loop is false, use this to change the loop value after the sound got added to queue
-* getLoop() returns a boolean telling you what the current value for "loop sound" is
+### sounds
 
-### locked audio on mobile
+`addSoundToQueue()`, `getQueue()`, `getCurrentSound()` and the playback functions give you sounds: read-only views that always show the current state of the sound, you can keep them, they update themselves
 
-All mobile browsers prevent playing sounds (songs) if no user gesture has happened yet. This means that on mobile you can NOT play sounds (songs) programmatically (this is also the reason why the autoplay attribute on an audio element does not auto play a song on mobile and also the reason videos will only autoplay if they are muted)
+* `id` the id of the sound
+* `state` one of `SOUND_STATE_STOPPED`, `SOUND_STATE_LOADING`, `SOUND_STATE_PLAYING`, `SOUND_STATE_PAUSED`, `SOUND_STATE_SEEKING`
+* `source` the sources of the sound
+* `url` and `codec` the source the player chose, once the sound loads
+* `duration` the duration in seconds, null until it is known
+* `loadingProgress` and `playedTimePercentage` from 0 to 100
+* `loop` and `gain` their current values
+* `audioBuffer` the decoded sound in the buffer modes (to reuse or cache it), null in audio mode
+* `audioElement` the audio element in audio mode (for its buffered ranges), null in the buffer modes
 
-> [!NOTE]  
-> If the user clicks on a play button and call player.play() then audio will play just fine, this chapter is about audio not playing when calling player.play() before the user interacted with the page (app)
+and their functions:
 
-If you attempt play a sound (song) on mobile programmatically (before a user interaction) then the mobile browser will throw a **NotAllowedError** error:
+* `getCurrentTime()` the position in seconds
+* `getDuration()` the duration in seconds, or null
+* `setDuration(duration)` sets the duration, if you know it before the sound loads
+* `setLoop(loop)` and `getLoop()` change and read the loop of the sound, also while it plays
+* `setGain(gain)` changes the loudness of the sound, also while it plays
 
-> The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission (No legacy code value and constant name).
+assigning a value to a sound (`sound.loop = true`) throws a TypeError (in strict mode code, which ES modules always are), use the functions
 
-so if you encounter this error on iOS (iPhone) and android mobile devices, then it means that you tried to play the sound programmatically before the browser got "unlocked" by a user interaction
+### errors
 
-> [!NOTE]  
-> in the past iPad tablets would throw an error too, however newer versions are considered a desktop device and do not need throw an error
+the player rejects promises (and calls `onError`) with a `PlayerError`, a class you can import to check errors with instanceof, it has a `code`, a `message`, the `soundId` of the sound it is about (or null) and the original error as `cause`:
 
-There is however a trick to unlock audio on mobile, the trick is to listen for events like a user clicking on something in your page and use that interaction to play a silent sound for a brief moment, after that audio will be unlocked and you will be able to trigger the play function at any time programmatically to play the song you want (even if it is not a direct action initiated by the user)
+```ts
+import { PlayerError } from 'web-audio-api-player'
 
-the web-audio-player has two options to unlock audio on mobile:
+try {
+    await player.play()
+} catch (error) {
+    if (error instanceof PlayerError && error.code === 'play_not_allowed') {
+        // show a play button, audio starts after a click
+    }
+}
+```
 
-* solution 1: there is a [player option](#player-options) called **unlockAudioOnFirstUserInteraction**, set it to true when initializing the player and the player will add user interaction listeners to the html document, on the first user interaction the player catches, it will attempt to unlock audio, after audio is unlocked you will be able to call the players play() function programmatically and it will not throw an error anymore
+* `not_supported` the browser has no Web Audio API (or no audio element in audio mode, no fetch in fetch mode), `createPlayer()` throws it
+* `no_supported_source` none of the sources of a sound has a codec the browser can play
+* `unknown_codec` a source has a codec the player doesn't know
+* `load_failed` loading the sound failed (network error, HTTP error, a missing file)
+* `decode_failed` the browser couldn't decode the sound (ajax and fetch mode)
+* `play_not_allowed` the browser doesn't allow audio before a user interaction, see ["locked audio"](#locked-audio-autoplay-and-mobile)
+* `invalid_argument` a wrong value, for example `setPosition(150)` or a sound that isn't in the queue
+* `disconnected` a call that acts on a player after `disconnect()`
 
-* solution 2: there is a [player function](#player-functions) called **manuallyUnlockAudio()** that you can use to attempt to unlock audio on mobile, this function MUST be played inside an event handler that got triggered by a user interaction, events that you can use are for example "keydown" (excluding the Escape key and possibly some keys reserved by the browser or OS), "mousedown", "pointerdown" or "pointerup" (but only if the pointerType is "mouse") and "touchend"
+### locked audio (autoplay and mobile)
+
+Browsers don't start audio before the user interacted with the page: desktop browsers have autoplay policies, phones are stricter. When you call `play()` from a click, audio plays just fine. When you call it before any user interaction (for example right after the page loaded), `play()` rejects with a `play_not_allowed` [error](#errors): show a play button, and play when it gets clicked.
+
+The player starts the audio context within the click that calls `play()`, even when the sound still needs to load (Safari only allows it during the click).
+
+If you want to call `play()` programmatically later, for example from a timer, audio has to be unlocked by a user interaction first, the player has two ways:
+
+* solution 1: the [player option](#player-options) `unlockAudioOnFirstUserInteraction`, set it to true and the player listens for the first user interaction in the page and unlocks audio then
+* solution 2: the [player function](#player-functions) `manuallyUnlockAudio()`, call it inside an event handler of a user interaction, for example "click", "keydown" (excluding the Escape key and possibly some keys reserved by the browser or OS), "mousedown", "pointerdown" or "pointerup" (but only if the pointerType is "mouse") and "touchend"
 
 ### player modes explained
 
 > [!NOTE]  
 > You might have read (like I did) a lot of outdated web audio articles which stated the web audio element lacks a lot of features the web audio API and that hence it is not suited to create complex audio software or for example be used in games where you might want to add effects and filters to sounds. This is not true anymore and especially not true for this library. Yes the audio element if used as a standalone lacks a lot of features. But this library does combine the web audio element with the web audio API, meaning that no matter what mode you chose the sound will be converted to an AudioSourceNode.
 
-If you use this library, you have two player modes you can chose to use, the main difference is how the sound (song) gets loaded:
+You can chose between three player modes, the main difference is how the sound (song) gets loaded:
 
-**PLAYER_MODE_AJAX** will use an [XMLHttpRequest](https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest) the source will be an [AudioBufferSourceNode](https://developer.mozilla.org/en-US/docs/Web/API/AudioBufferSourceNode)
+`PLAYER_MODE_AUDIO` uses the HTML [audio element](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/audio), then the player uses the [createMediaElementSource](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext/createMediaElementSource) method of the [AudioContext](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext) to create a [MediaElementAudioSourceNode](https://developer.mozilla.org/en-US/docs/Web/API/MediaElementAudioSourceNode)
 
-**PLAYER_MODE_AUDIO** will use the HTML [audio element](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/audio), then the player will use [createMediaElementSource](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext/createMediaElementSource) method of the [AudioContext](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext) internally to create an [MediaElementAudioSourceNode](https://developer.mozilla.org/en-US/docs/Web/API/MediaElementAudioSourceNode)
+`PLAYER_MODE_AJAX` loads the whole file with an [XMLHttpRequest](https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest), decodes it and plays it through an [AudioBufferSourceNode](https://developer.mozilla.org/en-US/docs/Web/API/AudioBufferSourceNode)
+
+`PLAYER_MODE_FETCH` is the same as ajax mode but loads the file with [fetch](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API), the loading progress comes from reading the response as it arrives
+
+In ajax and fetch mode a load gets cancelled when you stop the sound or play another one before it finished loading.
 
 #### so which PLAYER_MODE should I use
 
-If you build something like a music player, it is probably best to use the PLAYER_MODE_AUDIO as you might want to start playing the sound (song) as quickly as possible and don't care if it has fully loaded. This mode is ideal for big files that don't get loaded all at once (streaming). The audio mode (via the audio element) has support for partial content (http code 206) this means with this mode the song will start playing as soon as enough data has been buffered even though the song has not been fully loaded yet (it will load more data from the server in the background as the song progresses). The loading progress callback will return a percentage, which represents the amount of data that got loaded so far, which means it might not represent the loading state of the full song. If you want to display what parts of the song have been loaded more accurately (display the time range(s) that got loaded) I recommend using a [2D canvas element](https://developer.mozilla.org/en-US/docs/Web/API/CanvasRenderingContext2D) and to get the ranges that have been loaded, I recommend you use the **audioElement** property of a song to get the song.audioElement that is loading the song and then read the [audioElement.buffered](https://developer.mozilla.org/en-US/docs/Web/Guide/Audio_and_video_delivery/buffering_seeking_time_ranges) value(s).
+If you build something like a music player, it is probably best to use `PLAYER_MODE_AUDIO` as you might want to start playing the sound (song) as quickly as possible and don't care if it has fully loaded. This mode is ideal for big files that don't get loaded all at once (streaming). The audio mode (via the audio element) has support for partial content (http code 206) this means with this mode the song will start playing as soon as enough data has been buffered even though the song has not been fully loaded yet (it will load more data from the server in the background as the song progresses). If you want to display what parts of the song have been loaded more accurately (display the time range(s) that got loaded) I recommend using a [2D canvas element](https://developer.mozilla.org/en-US/docs/Web/API/CanvasRenderingContext2D) and reading the [buffered](https://developer.mozilla.org/en-US/docs/Web/Guide/Audio_and_video_delivery/buffering_seeking_time_ranges) ranges of `sound.audioElement`. The audio mode has one audio element for all sounds (on iOS it has to be unlocked once, then it gets reused), so it can't load the next song while one plays.
 
-You can use the PLAYER_MODE_AJAX if for example you want to build something where it doesn't matter that the song will only play after it has been fully loaded. However in this mode you can (pre-)load and maybe also cach sounds by yourself (you can inject an array buffer that you loaded yourself (via an XMLHttpRequest or using fetch) or even an already decoded audio buffer) by setting the sound.arrayBuffer or sound.audioBuffer. Use this mode if you prefer to have a smooth loading animation, because its loading progress callback is straight forward, when the loading progress callback gets triggered by the player, you can use the percentage value and pass it to a progress bar. To display the loading progress you could for example use a [HTML progress element](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/progress), you can find such an example in the [simple player example](./examples/simple-player/README.md).
+Use `PLAYER_MODE_AJAX` or `PLAYER_MODE_FETCH` when it doesn't matter that a song only plays once it has been fully loaded. In these modes you can (pre-)load and cache sounds yourself: give a sound an `arrayBuffer` you loaded or an `audioBuffer` you decoded, and reuse `sound.audioBuffer` after the player decoded it. Their loading progress is the share of the file that arrived, which makes a smooth loading animation, for example with a [HTML progress element](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/progress), like in the [simple player example](./examples/simple-player/README.md). Fetch mode is the more modern of the two, ajax mode works the same way with XMLHttpRequest.
+
+### browser support
+
+The player supports Chrome 71, Edge 79, Firefox 65, Safari 12.1 (iOS 12.2), Samsung Internet 10, Opera 58 and newer (the full list is in [.browserslistrc](.browserslistrc)). The rule behind it: a fallback for older browsers stays as long as the browsers that need it have more than 0.05% of the global usage (caniuse data), which is why the player still works with the prefixed `webkitAudioContext` of Safari 12.1 to 14.0 (iOS 12.2 to 14.4).
 
 ### advanced usage
 
 #### You can create and then inject your own AudioContext
 
-You can inject your own using the **audioContext** [player option](#player-options), if you want to reuse an existing one your app already created
+You can inject your own using the `audioContext` [player option](#player-options), if you want to reuse an existing one your app already created, the player uses it and never closes it
 
 This is especially useful if you want to add your own nodes to the AudioGraph (audio routing graph). For example you may want to add an [AnalyserNode](https://developer.mozilla.org/en-US/docs/Web/API/AnalyserNode) or a pannerNode, delayNode or any other node that is available in the web audio API.
+
+#### types
+
+every type of the API can be imported, for example `Player`, `PlayerOptions`, `PlayOptions`, `SoundAttributes`, `SoundSource`, `SoundView`, `SoundsQueueOptions`, `SoundId`, `SoundState`, `PlayerMode`, `WhereInQueue`, `WhichSound`, `AfterLoadingAction`, `VisibilityHiddenAction`, `CrossOrigin`, `PlayerErrorCode` and the callback types (`OnPlayingCallback`, `OnErrorCallback`, ...)
 
 ## read more
 
@@ -468,13 +544,18 @@ to lint the code (the player, the tests and the examples)
 
 ## development: tests
 
-the tests use the player in real browsers, using [Playwright](https://playwright.dev), install the browsers once:  
+there are two kinds of tests, both use the test runner of nodejs (node:test): unit tests that test every part of the player in nodejs (with a simulated browser), and browser tests that use the player in real browsers, using [Playwright](https://playwright.dev), install the browsers once:  
 
 `npx playwright install chromium firefox`
 
-to build the player, type check it and run the browser tests (in chromium):  
+to build the player, type check it, run the unit tests (they must cover all of the code) and the browser tests (in chromium):  
 
 `npm test`
+
+to run only the unit tests (without and with the coverage report):  
+
+`npm run test-unit`  
+`npm run test-coverage`
 
 to run the browser tests in other browsers, set **PLAYWRIGHT_BROWSERS** to a comma separated list of browsers (chromium, firefox, webkit), for example in a bash shell:  
 
@@ -482,10 +563,14 @@ to run the browser tests in other browsers, set **PLAYWRIGHT_BROWSERS** to a com
 
 Note: firefox needs a computer with an audio output device, and Playwright's webkit for Windows has no Web Audio API (the player can't run in it)
 
-the simple player example has its own test, it builds the example, starts its server and uses the player UI in both player modes:  
+the simple player example has its own test, it builds the example, starts its server and uses the player UI in all three player modes:  
 
 `npm run example-install` (only once)  
 `npm run test-example`
+
+the demo page (examples/demo) has its own test too, it builds the page and uses it in a browser with a local server:  
+
+`npm run test-demo`
 
 to run a single test, use its name:  
 
@@ -493,7 +578,7 @@ to run a single test, use its name:
 
 ## Changelog
 
-check out the [releases page](https://github.com/chrisweb/web-audio-api-player/releases) on github
+check out the [releases page](https://github.com/chrisweb/web-audio-api-player/releases) on github, for the changes from version 5 to version 6 read the [migration guide](MIGRATION.md)
 
 ## contributing (PRs welcome)
 
@@ -519,47 +604,33 @@ if you are interested in helping out 😊 by working on one of the following TOD
 
 * add an option to the sound to allow setting a custom media element for audio mode!? similar to arraybuffer and soundbuffer for ajax mode
 * the player has a big limitation, the audio mode uses a single audio element, this means that playing a song and loading the next one will not work as both would share the same media (audio) element, the single media element makes it easier on mobile to unlock audio early and then play whatever song later, it would be better if each song had it's own element but the update should not break mobile unlocking
-* for audio mode, add option for songs "crossOrigin" to be set to "use-credentials" [HTML attribute: crossorigin](https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/crossorigin) instead of "anonymous", "anonymous" could be kept as default value, also do the same for XHR calls (ajax mode) [XMLHttpRequest: withCredentials property](https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest/withCredentials)
 * add a song feature to fade out (current song) / fade in (next song) maybe two new options fadeInDuration and fadeOutDuration would be enough, if the values are set we do a fade
 * add onDurationChange / onLoopChange callbacks to song(s)!?
-* add sound option to set the initial gain value of a sound, for now it is always 1 (1 = no change to loudness), (optional method that lets you define a modifier (or coefficient) per song by which the gain will be changed), useful if some songs are louder than others and you want to normalize the volume of all songs in a playlist to be similar
 * add a shuffle songs feature, I thought about adding a PLAY_SHUFFLE(D) option for the play() function but then only the first song would be a random pick, so the player itself needs a shuffle mode which also shuffles the next songs, you need to be able to turn it on / off at any time
-* today we have sound callbacks for events like "playing", "started"..., but would player callbacks be useful, we could add callbacks for things like an "onVolumeChange" event? [HTMLMediaElement Events](https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement#events) ... the AudioBufferSourceNode does not have events (other than onended), even the playbackState got removed: [playbackState](https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API/Migrating_from_webkitAudioContext#changes_to_determining_playback_state)
-* would it be useful to have player events, so that callbacks can be added, directly the player itself, for things like "volumechange" and maybe act as alias for the events of the current song, like "on playing current song"?
 * add an example where dev custom audiocontext gets connected to an [AnalyserNode](https://developer.mozilla.org/en-US/docs/Web/API/AnalyserNode) or oscilator node and then passed to player (to which we then connect the song gainnode and then connect that audiocontext to the destination)
-* instead of having sound properties like "isReadyToPLay, isBuffered, isBuffering" it would be better to use the SOUND_STATE_XXX constants
 * add (stereo) panning (maybe add an example of how to do it by injecting an audiocontext that has the panningnode attached already) [MDN: StereoPannerNode](https://developer.mozilla.org/en-US/docs/Web/API/StereoPannerNode)
 * use service worker to cache ajax requests when the player mode is ajax (audio buffer) [MDN: Service Worker API](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API)
-* allow to add an array of sounds to queue all at once
-* allow to add sound to queue after a sound by id (not just at beginning or end, as it is as of now)
 * for volume (gain) allow values beyond 0 to 1 to amplify wave or invert it?
 * add improve UI style of the "simple" example(s) (or any new example) and then add a screenshot of it to the readme to show what can be achieved
 * opt in feature to use the browser notification system to alert which song is being played (?)
 * option to preload the first song or more songs, would have to work for both player modes, would be most beneficial for ajax mode as song(s) can only play when fully loaded, need to check if preloading ArrayBuffers (or the already decoded audio buffer instead of array buffer) can be saved into indexeddb (the first song, maybe also the next song, or reuse the buffer (array) of the current song if loop is active), eventually it would be best to let the developer set the amount of preloaded ArrayBuffers he wants to store, but then I would also need a mechanism to remove them from "cache" at some point, maybe clear cache by least used or by date, maybe do such preloading work using this browser feature: ["requestidlecallback"](https://developer.mozilla.org/en-US/docs/Web/API/Window/requestIdleCallback) (when available)
 * cache songs for offline mode? indexeddb is probably not very big (save directly to the filesystem?), check if it is doable, because saving a playlist of songs might exhaust the free space the browser has (depending on the playlist size), maybe using a service worker to make such an operation in the background?
-* some methods return a promise others don't, use promises for all to make it more consistent?
-* add feature to be able to abort the XHR request, we could [abort](https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest/abort) the loading of the sound if the user clicks play and then pause (or stop / next / previous) before the end of the loading (buffering) process
-* add new loadPlayerMode similar to XMLHttpRequest but that uses [fetch](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API) to get the sound / song data from server, fetch as of now is still young, it is not yet possible to get the loading progress (<https://stackoverflow.com/a/69400632/656689>)
 * Keep an eye on this ticket, if tracking errors via reporting API gets implemented some day it would be nice to use that new feature
-* use suspend (audioContext) if for some time no sound was played? (and then resume needed?) ... to free device resources. As suspend returns a promise, does this mean suspending and resuming takes time? If so, how much time does it take, based on that information we can decide after how much time it makes sense to suspend the ctx to save device resources, should this be an event of the player so that user can attach a callback to show a dialog like netflix (still watching?)
 * use web workers, especially for the decoding of the ArrayBuffer into an AudioBuffer, to not block the main thread while decoding?
 * add support for more codecs? Note: the player should check which codecs are supported by the browser and compare that list with the ones defined in the sound sources, then the player should use the first codec that is supported and that is marked as "isPreferred", if none is marked as "isPreferred" use the first sources codec that is supported
-* write code tests!!! (goal ofc 100% coverage), add [tests coverage badge](https://coveralls.io)
 * add saucelabs (or similar) browser testing (and their badge [browser compatibility table badge](https://saucelabs.com/blog/new-open-sauce-ui-and-refreshed-build-status-badges) in readme) to add a test suite for all player features
-* add live demo (via github pages?) for people to see how the player works
 * create a react example (vite server?)
 * create a vue.js example
 * create an example using the (browser) fileReader, something like:
 
 ```javascript
-var fileInput = document.querySelector('input[type="file"]');
-fileInput.addEventListener('change', function(event) {  
-  var reader = new FileReader();
-  reader.onload = function(event) {
-    playerCore._decodeSound(this.result);
-  };
-  reader.readAsArrayBuffer(this.files[0]);
-}, false);
+const fileInput = document.querySelector('input[type="file"]')
+fileInput.addEventListener('change', async () => {
+    // ajax or fetch mode: the player decodes the file
+    const arrayBuffer = await fileInput.files[0].arrayBuffer()
+    const sound = player.addSoundToQueue({ soundAttributes: { arrayBuffer } })
+    await player.play({ whichSound: sound.id })
+})
 ```
 
 ## notes about problems I encountered during development

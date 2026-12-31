@@ -9,3 +9,6 @@ logs
 .rpt2_cache
 # plans (design docs and implementation plans, kept local)
 plans/
+coverage/
+# the demo page, built by npm run demo-build
+.demo-build/

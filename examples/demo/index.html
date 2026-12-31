@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>web-audio-api-player: try it</title>
+    <meta name="description" content="Try web-audio-api-player, a JavaScript audio player for the browser built on the Web Audio API: a playlist, the three player modes, progress, seeking and volume.">
+    <meta name="color-scheme" content="light dark">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23f222ff' d='M3 1l11 7-11 7z'/%3E%3Cpath fill='%23ff901f' d='M3 8h11l-11 7z'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="./demo.css">
+</head>
+<body>
+
+    <header class="top">
+        <p class="name">web-audio-api-player</p>
+        <nav aria-label="Project">
+            <a href="https://github.com/chrisweb/web-audio-api-player">GitHub</a>
+            <a href="https://www.npmjs.com/package/web-audio-api-player">npm</a>
+        </nav>
+    </header>
+
+    <main>
+
+        <h1>Play songs in the browser with the Web Audio API</h1>
+
+        <div class="horizon">
+            <div class="container" id="container"><canvas id="waveform"></canvas></div>
+        </div>
+
+        <div class="player">
+            <div class="controls">
+                <button type="button" id="previous" class="quiet" aria-label="Previous song">Previous</button>
+                <button type="button" id="play">Play</button>
+                <button type="button" id="next" class="quiet" aria-label="Next song">Next</button>
+            </div>
+            <p><span id="time">0:00</span> of <span id="duration">0:00</span></p>
+            <label class="loading">Loaded <progress id="loading" max="100" value="0"></progress></label>
+            <div class="volume">
+                <button type="button" id="mute" class="quiet">Mute</button>
+                <label>Volume <output id="volume-value"></output><input type="range" id="volume" min="0" max="100" value="80"></label>
+            </div>
+            <p class="now" id="now-playing"></p>
+            <p class="hint" id="status" role="status"></p>
+        </div>
+
+        <section class="playlist" aria-labelledby="playlist-title">
+            <h2 id="playlist-title">Playlist</h2>
+            <ol id="playlist"></ol>
+        </section>
+
+        <section class="music" aria-labelledby="music-title">
+            <h2 id="music-title">Music</h2>
+            <p>The songs of this page, thanks to their artists, who share them under Creative Commons licenses:</p>
+            <ul id="credits"></ul>
+            <p class="hint">Each song got re-encoded to a smaller file (mp3, 112 kbit/s). The songs are not part of the npm package, and the MIT license of the player does not apply to them: <a href="./CREDITS.txt">CREDITS.txt</a></p>
+        </section>
+
+        <div class="workbench">
+
+            <form id="settings">
+
+                <fieldset>
+                    <legend>Player mode</legend>
+                    <label>How songs load
+                        <select name="loadPlayerMode">
+                            <option value="player_mode_audio">Audio element, plays while it loads</option>
+                            <option value="player_mode_ajax">XMLHttpRequest, the whole song first</option>
+                            <option value="player_mode_fetch">Fetch, the whole song first</option>
+                        </select>
+                    </label>
+                    <p class="hint">Changing the mode creates a new player, a song that plays continues in the new one.</p>
+                </fieldset>
+
+                <fieldset>
+                    <legend>Playlist</legend>
+                    <label class="check"><input type="checkbox" name="playNextOnEnded" checked> Play the next song at the end</label>
+                    <label class="check"><input type="checkbox" name="loopQueue"> Loop the playlist</label>
+                    <label class="check"><input type="checkbox" name="loop"> Loop the song</label>
+                </fieldset>
+
+                <fieldset>
+                    <legend>Timing</legend>
+                    <label>Volume fade <output></output><input type="range" name="volumeTransitionTime" min="0" max="1000" step="50" value="100" data-unit=" ms"></label>
+                    <label>Progress every <output></output><input type="range" name="playingProgressIntervalTime" min="50" max="1000" step="50" value="200" data-unit=" ms"></label>
+                </fieldset>
+
+                <fieldset>
+                    <legend>Page</legend>
+                    <label>When the page gets hidden
+                        <select name="hidden">
+                            <option value="">Keep playing</option>
+                            <option value="pause">Pause, play again when it shows</option>
+                            <option value="mute">Mute, unmute when it shows</option>
+                        </select>
+                    </label>
+                    <label>Theme of this page
+                        <select name="theme">
+                            <option value="">Like the system</option>
+                            <option value="light">Light</option>
+                            <option value="dark">Dark</option>
+                        </select>
+                    </label>
+                </fieldset>
+
+            </form>
+
+            <section class="code" aria-labelledby="code-title">
+                <div class="code-head">
+                    <h2 id="code-title">Your code</h2>
+                    <button type="button" id="copy" class="quiet">Copy code</button>
+                </div>
+                <pre tabindex="0" aria-labelledby="code-title"><code id="code"></code></pre>
+                <p class="hint">Install them with <code>npm i web-audio-api-player@beta waveform-visualizer@beta</code>. The waveform is <a href="https://github.com/chrisweb/waveform-visualizer">waveform-visualizer</a>, its peaks come from the <a href="https://github.com/chrisweb/waveform-data-generator">waveform data generator</a>.</p>
+            </section>
+
+        </div>
+
+        <section class="projects" aria-labelledby="projects-title">
+            <h2 id="projects-title">Goes well with</h2>
+            <ul>
+                <li>
+                    <a href="https://github.com/chrisweb/waveform-visualizer">waveform-visualizer</a>
+                    <p>Draws the peaks of a song on a canvas and lets people seek in them, the waveform of this page. <a href="https://chrisweb.github.io/waveform-visualizer/">Try it</a></p>
+                </li>
+                <li>
+                    <a href="https://github.com/chrisweb/waveform-data-generator">waveform-data-generator</a>
+                    <p>Computes those peaks from an audio file, on the server (Node.js). <a href="https://chrisweb.github.io/waveform-data-generator/">Try it</a></p>
+                </li>
+            </ul>
+        </section>
+
+    </main>
+
+    <script type="module" src="./demo.js"></script>
+
+</body>
+</html>

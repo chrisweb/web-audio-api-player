@@ -1,6 +1,6 @@
 import { describe, test, before, after, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { MODES, BUILDS, browserNames, launch, runInPlayerPage, closePages, near } from './helpers/browser.js'
+import { MODES, BUILDS, browserNames, launch, runInPlayerPage, closePages, near, wavFile } from './helpers/browser.js'
 
 const PLAYING = 'sound_state_playing'
 const PAUSED = 'sound_state_paused'
@@ -15,10 +15,66 @@ for (const browserName of browserNames()) {
             after(async () => { await browser.close() })
 
             for (const mode of MODES) {
+                test(`play() resolves once the sound plays [${mode}]`, async () => {
+                    const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
+                        const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(3), codec: 'wav' } } })
+                        // no waitPlaying(): the promise itself has to wait for playback
+                        await p.play()
+                        const first = snap(s)
+                        await sleep(300)
+                        return { first, later: snap(s) }
+                    }, mode)
+                    assert.equal(r.first.state, PLAYING)
+                    assert.ok(near(r.first.real, 0, 0.15), JSON.stringify(r))
+                    assert.ok(near(r.later.real - r.first.real, 0.3, 0.15), JSON.stringify(r))
+                    assert.deepEqual(errors, [])
+                })
+
+                test(`play() waits for an audio output that needs a while to start [${mode}]`, async () => {
+                    const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
+                        // like Firefox opening a slow audio output: the context starts 1.5s after resume()
+                        window.AudioContext = class extends window.AudioContext {
+                            ready = false
+                            get state() { return this.ready ? super.state : 'suspended' }
+                            resume() {
+                                return sleep(1500).then(() => { this.ready = true; return super.resume() })
+                            }
+                        }
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
+                        const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(3), codec: 'wav' } } })
+                        const started = performance.now()
+                        const outcome = await p.play().then(() => 'resolved', (error) => error.code)
+                        return { outcome, waited: performance.now() - started, state: s.state }
+                    }, mode)
+                    assert.equal(r.outcome, 'resolved', JSON.stringify(r))
+                    assert.equal(r.state, PLAYING)
+                    assert.ok(r.waited >= 1400, JSON.stringify(r))
+                    assert.deepEqual(errors, [])
+                })
+
+                test(`a missing file rejects play() with load_failed [${mode}]`, async () => {
+                    const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
+                        const s = p.addSoundToQueue({ soundAttributes: { id: 'missing', source: { url: '/404/missing.wav', codec: 'wav' } } })
+                        const outcome = await Promise.race([
+                            p.play().then(() => ({ resolved: true }), (error) => ({ name: error.name, code: error.code, soundId: error.soundId })),
+                            sleep(5000).then(() => ({ pending: true })),
+                        ])
+                        return { ...outcome, state: s.state }
+                    }, mode)
+                    assert.deepEqual(r, { name: 'PlayerError', code: 'load_failed', soundId: 'missing', state: STOPPED })
+                    // the browser logs the failed request
+                    assert.deepEqual(errors.filter((error) => !/404/.test(error)), [])
+                })
+
                 test(`plays a sound [${mode}]`, async () => {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
-                        const { PlayerCore } = await import('/player.js')
-                        const p = new PlayerCore({ loadPlayerMode: mode, persistVolume: false })
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
                         const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(3), codec: 'wav' } } })
                         await p.play(); await waitPlaying(s); await sleep(500)
                         return snap(s)
@@ -28,11 +84,11 @@ for (const browserName of browserNames()) {
                     assert.deepEqual(errors, [])
                 })
 
-                if (mode === 'player_mode_ajax') {
+                if (mode !== 'player_mode_audio') {
                     test(`plays a sound given as arrayBuffer [${mode}]`, async () => {
                         const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
-                            const { PlayerCore } = await import('/player.js')
-                            const p = new PlayerCore({ loadPlayerMode: mode, persistVolume: false })
+                            const { createPlayer } = await import('/player.js')
+                            const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
                             const s = p.addSoundToQueue({ soundAttributes: { arrayBuffer: makeWav(3) } })
                             await p.play(); await waitPlaying(s); await sleep(500)
                             return snap(s)
@@ -43,10 +99,74 @@ for (const browserName of browserNames()) {
                     })
                 }
 
+                if (mode !== 'player_mode_audio') {
+                    test(`the loading progress of a buffer mode reaches 100% [${mode}]`, async () => {
+                        const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
+                            const { createPlayer } = await import('/player.js')
+                            const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
+                            const progress = []
+                            const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(3), codec: 'wav' }, onLoading: (...args) => progress.push(args) } })
+                            await p.play()
+                            return { last: progress[progress.length - 1], loadingProgress: s.loadingProgress }
+                        }, mode)
+                        assert.equal(r.last?.[0], 100, JSON.stringify(r))
+                        assert.equal(r.last?.[2], r.last?.[1], JSON.stringify(r))
+                        assert.equal(r.loadingProgress, 100)
+                        assert.deepEqual(errors, [])
+                    })
+                }
+
+                if (mode !== 'player_mode_audio') {
+                    test(`a buffer mode loads over HTTP, the progress counts against Content-Length [${mode}]`, async () => {
+                        const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
+                            // fetch mode reads the body stream: count the reads to see that it did
+                            let reads = 0
+                            const read = ReadableStreamDefaultReader.prototype.read
+                            ReadableStreamDefaultReader.prototype.read = function (...args) {
+                                reads += 1
+                                return read.apply(this, args)
+                            }
+                            const { createPlayer } = await import('/player.js')
+                            const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
+                            const progress = []
+                            const s = p.addSoundToQueue({ soundAttributes: { source: { url: '/wav/2.wav', codec: 'wav' }, onLoading: (...args) => progress.push(args) } })
+                            await p.play()
+                            await waitPlaying(s)
+                            return { progress, reads, state: s.state }
+                        }, mode)
+                        const size = wavFile(2).length
+                        assert.equal(r.state, PLAYING)
+                        assert.deepEqual(r.progress[r.progress.length - 1], [100, size, size], JSON.stringify(r.progress))
+                        if (mode === 'player_mode_fetch') {
+                            // at least one chunk and the end
+                            assert.ok(r.reads >= 2, JSON.stringify(r))
+                        }
+                        assert.deepEqual(errors, [])
+                    })
+                }
+
+                test(`stop() then play() without await keeps playing [${mode}]`, async () => {
+                    const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
+                        const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(3), codec: 'wav' } } })
+                        await p.play(); await waitPlaying(s); await sleep(300)
+                        // stop() suspends the audio context: a play() right after must not end up suspended
+                        void p.stop()
+                        await p.play(); await waitPlaying(s); await sleep(400)
+                        const context = await p.getAudioContext()
+                        return { ...snap(s), contextState: context.state }
+                    }, mode)
+                    assert.equal(r.state, PLAYING)
+                    assert.equal(r.contextState, 'running', JSON.stringify(r))
+                    assert.ok(near(r.t, 0.4) && near(r.real, 0.4), JSON.stringify(r))
+                    assert.deepEqual(errors, [])
+                })
+
                 test(`plays again after stop [${mode}]`, async () => {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
-                        const { PlayerCore } = await import('/player.js')
-                        const p = new PlayerCore({ loadPlayerMode: mode, persistVolume: false })
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
                         const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(3), codec: 'wav' } } })
                         await p.play(); await waitPlaying(s); await sleep(400)
                         await p.stop(); await sleep(100)
@@ -60,8 +180,8 @@ for (const browserName of browserNames()) {
 
                 test(`pause, wait, resume [${mode}]`, async () => {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
-                        const { PlayerCore } = await import('/player.js')
-                        const p = new PlayerCore({ loadPlayerMode: mode, persistVolume: false })
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
                         let resumed = 0
                         const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(3), codec: 'wav' }, onResumed: () => resumed++ } })
                         p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(3), codec: 'wav' } } })
@@ -81,8 +201,8 @@ for (const browserName of browserNames()) {
 
                 test(`quick pause then resume keeps the same sound [${mode}]`, async () => {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
-                        const { PlayerCore } = await import('/player.js')
-                        const p = new PlayerCore({ loadPlayerMode: mode, persistVolume: false })
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
                         const ended = []
                         const s1 = p.addSoundToQueue({ soundAttributes: { id: 's1', source: { url: wavUrl(3), codec: 'wav' }, onEnded: (willPlayNext) => ended.push(willPlayNext) } })
                         p.addSoundToQueue({ soundAttributes: { id: 's2', source: { url: wavUrl(3), codec: 'wav' } } })
@@ -101,8 +221,8 @@ for (const browserName of browserNames()) {
 
                 test(`plays the next sound when a sound ends [${mode}]`, async () => {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
-                        const { PlayerCore } = await import('/player.js')
-                        const p = new PlayerCore({ loadPlayerMode: mode, persistVolume: false })
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
                         const ended = []
                         const s1 = p.addSoundToQueue({ soundAttributes: { id: 's1', source: { url: wavUrl(1), codec: 'wav' }, onEnded: (willPlayNext) => ended.push(willPlayNext) } })
                         const s2 = p.addSoundToQueue({ soundAttributes: { id: 's2', source: { url: wavUrl(3), codec: 'wav' } } })
@@ -120,8 +240,8 @@ for (const browserName of browserNames()) {
 
                 test(`next() while playing [${mode}]`, async () => {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
-                        const { PlayerCore } = await import('/player.js')
-                        const p = new PlayerCore({ loadPlayerMode: mode, persistVolume: false })
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
                         const s1 = p.addSoundToQueue({ soundAttributes: { id: 's1', source: { url: wavUrl(3), codec: 'wav' } } })
                         const s2 = p.addSoundToQueue({ soundAttributes: { id: 's2', source: { url: wavUrl(3), codec: 'wav' } } })
                         await p.play(); await waitPlaying(s1); await sleep(300)
@@ -137,8 +257,8 @@ for (const browserName of browserNames()) {
 
                 test(`switching sound while the previous one starts [${mode}]`, async () => {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
-                        const { PlayerCore } = await import('/player.js')
-                        const p = new PlayerCore({ loadPlayerMode: mode, persistVolume: false })
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
                         const s1 = p.addSoundToQueue({ soundAttributes: { id: 's1', source: { url: wavUrl(4), codec: 'wav' } } })
                         const s2 = p.addSoundToQueue({ soundAttributes: { id: 's2', source: { url: wavUrl(4), codec: 'wav' } } })
                         p.play()
@@ -150,7 +270,7 @@ for (const browserName of browserNames()) {
                     assert.equal(r.state, PLAYING)
                     // the sound that was still loading must not start too (two songs at once)
                     assert.equal(r.s1.state, STOPPED)
-                    if (mode === 'player_mode_ajax') {
+                    if (mode !== 'player_mode_audio') {
                         assert.equal(r.starts, 1, 'only one AudioBufferSourceNode may have started')
                     }
                     assert.deepEqual(errors, [])
@@ -158,8 +278,8 @@ for (const browserName of browserNames()) {
 
                 test(`onEnded fires with playNextOnEnded false [${mode}]`, async () => {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
-                        const { PlayerCore } = await import('/player.js')
-                        const p = new PlayerCore({ loadPlayerMode: mode, persistVolume: false, playNextOnEnded: false })
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false, playNextOnEnded: false })
                         const ended = []
                         const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(1), codec: 'wav' }, onEnded: (willPlayNext) => ended.push(willPlayNext) } })
                         await p.play(); await waitPlaying(s); await sleep(1800)
@@ -172,8 +292,8 @@ for (const browserName of browserNames()) {
 
                 test(`play() again after the last sound ended [${mode}]`, async () => {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
-                        const { PlayerCore } = await import('/player.js')
-                        const p = new PlayerCore({ loadPlayerMode: mode, persistVolume: false })
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
                         const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(1), codec: 'wav' } } })
                         await p.play(); await waitPlaying(s); await sleep(1800)
                         const afterEnd = snap(s)
@@ -188,8 +308,8 @@ for (const browserName of browserNames()) {
 
                 test(`loopQueue with a single sound loops [${mode}]`, async () => {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
-                        const { PlayerCore } = await import('/player.js')
-                        const p = new PlayerCore({ loadPlayerMode: mode, persistVolume: false, loopQueue: true })
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false, loopQueue: true })
                         let started = 0
                         const s = p.addSoundToQueue({ soundAttributes: { source: { url: wavUrl(1), codec: 'wav' }, onStarted: () => started++ } })
                         await p.play(); await waitPlaying(s); await sleep(1500)

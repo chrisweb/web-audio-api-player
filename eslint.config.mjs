@@ -2,6 +2,7 @@ import { defineConfig } from 'eslint/config';
 import eslintPlugin from '@eslint/js';
 import { configs as tseslintConfigs } from 'typescript-eslint';
 import globals from 'globals';
+import compat from 'eslint-plugin-compat';
 
 export default defineConfig([
     {
@@ -10,9 +11,12 @@ export default defineConfig([
             '**/node_modules',
             '**/dist',
             '**/build',
-            '**/scripts',
             '**/package.json',
             '**/package-lock.json',
+            // generated coverage report
+            'coverage/',
+            // the demo page, built by npm run demo-build
+            '.demo-build/',
             // local, git-ignored folders: plans and the agent workspace
             'plans/',
             '.superpowers/',
@@ -30,21 +34,26 @@ export default defineConfig([
                 ...Object.fromEntries(Object.keys(globals.node).map((key) => [key, 'off'])),
             },
         },
-        rules: {
-            '@typescript-eslint/naming-convention': ['warn', {
-                selector: 'interface',
-                format: ['PascalCase'],
-                custom: {
-                    regex: '^I[A-Z]',
-                    match: true,
-                },
-            }],
+    },
+    {
+        // browser APIs the browsers of .browserslistrc lack: guard them (and name the
+        // guard in an eslint-disable comment) or decide by the 0.05% rule (npm run support)
+        name: 'project/browser-support',
+        files: ['src/**/*.ts'],
+        extends: [compat.configs['flat/recommended']],
+    },
+    {
+        // the demo page: plain browser code (the library itself gets its browser APIs passed in)
+        name: 'project/demo',
+        files: ['examples/demo/**/*.js'],
+        languageOptions: {
+            globals: globals.browser,
         },
     },
     {
         // tests and configuration files run in Node, not in the browser
         name: 'project/node',
-        files: ['test/**/*.js', 'eslint.config.mjs'],
+        files: ['test/**/*.js', 'test/**/*.ts', 'scripts/**/*.mjs', 'eslint.config.mjs', 'rollup.config.mjs'],
         languageOptions: {
             globals: globals.node,
         },

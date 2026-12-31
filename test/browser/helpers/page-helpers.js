@@ -55,7 +55,7 @@ export function installPageHelpers() {
     window.__starts = []
     const originalStart = AudioBufferSourceNode.prototype.start
     AudioBufferSourceNode.prototype.start = function (...args) {
-        window.__starts.push({ offset: args[1] ?? 0, at: this.context.currentTime })
+        window.__starts.push({ offset: args[1] ?? 0, at: this.context.currentTime, context: this.context })
         return originalStart.apply(this, args)
     }
 
@@ -64,12 +64,13 @@ export function installPageHelpers() {
     // the actual audio position: the element's time in audio mode, the last
     // start offset plus the context time elapsed since in ajax mode
     const actualPosition = (sound) => {
-        if (sound.sourceNode instanceof MediaElementAudioSourceNode) {
+        if (sound.audioElement !== null) {
             return round(sound.audioElement.currentTime)
         }
-        if (sound.sourceNode instanceof AudioBufferSourceNode && window.__starts.length > 0) {
+        const playing = sound.state === 'sound_state_playing' || sound.state === 'sound_state_seeking'
+        if (playing && window.__starts.length > 0) {
             const last = window.__starts[window.__starts.length - 1]
-            return round(last.offset + (sound.sourceNode.context.currentTime - last.at))
+            return round(last.offset + (last.context.currentTime - last.at))
         }
         return null
     }
