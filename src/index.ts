@@ -1,4 +1,4 @@
-export { createPlayer } from './player.ts'
+export { createPlayer, isSupported } from './player.ts'
 export { PlayerError } from './errors.ts'
 export type { PlayerErrorCode } from './errors.ts'
 export {

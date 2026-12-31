@@ -1,5 +1,4 @@
 [![npm version](https://img.shields.io/npm/v/web-audio-api-player.svg?style=flat)](https://www.npmjs.com/package/web-audio-api-player)
-[![minified size](https://img.shields.io/bundlephobia/min/web-audio-api-player?style=flat)](https://www.npmjs.com/package/web-audio-api-player)
 [![GitHub license](https://img.shields.io/github/license/chrisweb/web-audio-api-player?style=flat)](https://github.com/chrisweb/web-audio-api-player/blob/master/LICENSE)
 
 # web audio API player
@@ -32,7 +31,7 @@ I also use the player on my personal blog [chris.lu](https://chris.lu), there is
 ### related projects
 
 * [waveform-visualizer](https://github.com/chrisweb/waveform-visualizer) draws the peaks of a song on a canvas and lets people seek in them, the demo page uses it ([its demo page](https://chrisweb.github.io/waveform-visualizer/))
-* [waveform-data-generator](https://github.com/chrisweb/waveform-data-generator) computes those peaks from an audio file, on the server (Node.js)
+* [waveform-data-generator](https://github.com/chrisweb/waveform-data-generator) computes those peaks from an audio file, on the server (Node.js) ([its demo page](https://chrisweb.github.io/waveform-data-generator/))
 
 ## installation
 
@@ -87,6 +86,17 @@ next we create the player using our options object:
 
 ```ts
 const player = createPlayer(options)
+```
+
+> [!TIP]  
+> `createPlayer()` throws a `not_supported` [error](#errors) in a browser without the Web Audio API, to check before, for example to hide your player UI, use `isSupported()`:
+
+```ts
+import { isSupported } from 'web-audio-api-player'
+
+if (isSupported()) {
+    // create the player and show its UI
+}
 ```
 
 now we are going to create our first song:
@@ -308,7 +318,9 @@ function bar(): void {
 bar()
 ```
 
-when a newer call takes over before an older one has finished (a `next()` while the previous song still loads), the older promise resolves without doing anything, the last call wins
+when a newer call takes over before an older one has finished (a `next()` while the previous song still loads), the older promise resolves without doing anything, the last call wins (also a `setPosition()` while `play({ playTimeOffset })` still loads the sound)
+
+* `isSupported(loadPlayerMode?)` (a function you import, not a player function) is false where `createPlayer()` would throw a `not_supported` error (no Web Audio API, no audio element in audio mode, no fetch in fetch mode) and where there is no browser at all (server side rendering), `loadPlayerMode` is `PLAYER_MODE_AUDIO` by default; with your own `audioContext` a player works without the Web Audio check
 
 * `play(playOptions?)` **starts playback** of a sound, resolves with the sound once it really plays (null when the queue is empty), the play options are both optional:
   * `whichSound`: the id of a sound in the queue, or one of the constants `PLAY_SOUND_NEXT`, `PLAY_SOUND_PREVIOUS`, `PLAY_SOUND_FIRST`, `PLAY_SOUND_LAST` (by default the current sound)
@@ -319,11 +331,11 @@ when a newer call takes over before an older one has finished (a `next()` while 
 
 * `pause()` **pauses playback**, resolves with the current sound
 * `stop()` **stops playback**, resolves with the current sound
-* `next()` plays the **next** sound of the queue, resolves with that sound
-* `previous()` plays the **previous** sound of the queue, resolves with that sound
+* `next()` plays the **next** sound of the queue, resolves with that sound (null at the end of the queue, unless `loopQueue` is on)
+* `previous()` plays the **previous** sound of the queue, resolves with that sound (null at the start of the queue, unless `loopQueue` is on)
 * `first()` plays the **first** sound of the queue, resolves with that sound
 * `last()` plays the **last** sound of the queue, resolves with that sound
-* `setPosition(percent)` moves the position of the current sound, in percent (0 to 100), when the sound isn't loaded yet it gets loaded first (its duration is needed), resolves when the position is set
+* `setPosition(percent)` moves the position of the current sound, in percent (0 to 100), when the duration of the sound isn't known yet (no `duration` attribute, not loaded yet) the sound gets loaded first, resolves when the position is set
 * `setPositionInSeconds(seconds)` moves the position of the current sound, in seconds, resolves when the position is set
 * `addSoundToQueue(soundsQueueOptions)` adds a sound to the queue and returns it (a [sound](#sounds)), the options:
   * `soundAttributes`: the [sound attributes](#sound-attributes)
@@ -352,7 +364,7 @@ player.addSoundToQueue({ soundAttributes: mySoundAttributes })
 * `setVisibilityHiddenAction(action)` and `getVisibilityHiddenAction()` change and read the `visibilityHiddenAction` option
 * `getAudioContext()` returns the [AudioContext](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext) of the player (it creates it when there is none yet), before the first user interaction it can still be suspended
 * `manuallyUnlockAudio()` unlocks audio, call it inside an event handler of a user interaction (a click for example), see ["locked audio"](#locked-audio-autoplay-and-mobile)
-* `disconnect()` stops the player, removes every listener it added to the page and frees its resources, call it when you don't need the player anymore (in react: when the component unmounts), calling it again does nothing, every other function of a disconnected player throws a `disconnected` error
+* `disconnect()` stops the player, removes every listener it added to the page and frees its resources, call it when you don't need the player anymore (in react: when the component unmounts), calling it again does nothing; afterwards the functions that act (`play()`, `setVolume()`, `addSoundToQueue()`, ...) reject or throw a `disconnected` error, the getters (`getQueue()`, `getVolume()`, ...) keep answering
 
 ### sound attributes
 
@@ -377,7 +389,7 @@ player.addSoundToQueue({ soundAttributes: mySoundAttributes })
 
 * `onLoading(loadingPercentage, total, loaded)`: [function] (optional) called while the sound loads, `loadingPercentage` goes from 0 to 100
   * in audio mode `total` is the duration of the sound in seconds and `loaded` the end of the buffered part in seconds, the element keeps loading after it can play, so the callback reports until the whole file is there; for the exact buffered ranges read `sound.audioElement.buffered`
-  * in ajax and fetch mode `total` is the size of the file in bytes and `loaded` the bytes loaded so far, the last call reports 100%; in fetch mode a server that compresses the transfer can send more bytes than its `Content-Length` says, then `loaded` is bigger than `total` and the percentage stays at 100
+  * in ajax and fetch mode `total` is the size of the file in bytes and `loaded` the bytes loaded so far, the last call reports 100%; in fetch mode, when the server compresses the transfer, the browser counts the decompressed bytes, which are more than the `Content-Length` says: then `loaded` is bigger than `total` and the percentage stays at 100
 * `onPlaying(playingPercentage, duration, playTime)`: [function] (optional) called at intervals (`playingProgressIntervalTime`) while the sound plays, `playingPercentage` from 0 to 100, `duration` and `playTime` in seconds
 * `onSeeking(seekingPercentage, duration, playTime)`: [function] (optional) called when the position of the sound changes (`setPosition()`, `setPositionInSeconds()`, a `playTimeOffset` while the sound plays)
 * `onStarted(playTimeOffset)`: [function] (optional) called when the sound starts playing (for the first time, or again after it got stopped or reached its end; after a pause `onResumed` gets called instead)
@@ -435,7 +447,7 @@ try {
 * `decode_failed` the browser couldn't decode the sound (ajax and fetch mode)
 * `play_not_allowed` the browser doesn't allow audio before a user interaction, see ["locked audio"](#locked-audio-autoplay-and-mobile)
 * `invalid_argument` a wrong value, for example `setPosition(150)` or a sound that isn't in the queue
-* `disconnected` a call on a player after `disconnect()`
+* `disconnected` a call that acts on a player after `disconnect()`
 
 ### locked audio (autoplay and mobile)
 
@@ -471,7 +483,7 @@ Use `PLAYER_MODE_AJAX` or `PLAYER_MODE_FETCH` when it doesn't matter that a song
 
 ### browser support
 
-The player supports Chrome 71, Edge 79, Firefox 65, Safari 12.1 (iOS 12.2), Samsung Internet 10, Opera 58 and newer (the full list is in [.browserslistrc](.browserslistrc)). The rule behind it: a fallback for older browsers stays as long as the browsers that need it have more than 0.05% of the global usage (caniuse data), which is why the player still works with the prefixed `webkitAudioContext` of Safari 13 and 14.
+The player supports Chrome 71, Edge 79, Firefox 65, Safari 12.1 (iOS 12.2), Samsung Internet 10, Opera 58 and newer (the full list is in [.browserslistrc](.browserslistrc)). The rule behind it: a fallback for older browsers stays as long as the browsers that need it have more than 0.05% of the global usage (caniuse data), which is why the player still works with the prefixed `webkitAudioContext` of Safari 12.1 to 14.0 (iOS 12.2 to 14.4).
 
 ### advanced usage
 
@@ -551,10 +563,14 @@ to run the browser tests in other browsers, set **PLAYWRIGHT_BROWSERS** to a com
 
 Note: firefox needs a computer with an audio output device, and Playwright's webkit for Windows has no Web Audio API (the player can't run in it)
 
-the simple player example has its own test, it builds the example, starts its server and uses the player UI in both player modes:  
+the simple player example has its own test, it builds the example, starts its server and uses the player UI in all three player modes:  
 
 `npm run example-install` (only once)  
 `npm run test-example`
+
+the demo page (examples/demo) has its own test too, it builds the page and uses it in a browser with a local server:  
+
+`npm run test-demo`
 
 to run a single test, use its name:  
 

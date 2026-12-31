@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { AudioContext as MockAudioContext } from 'standardized-audio-context-mock'
 import { createTestPlayer, cleanupPlayers, settle } from '../helpers/player.ts'
 import { createPlayer } from '../../../src/player.ts'
-import { createPlayerWithEnvironment } from '../../../src/player.ts'
+import { createPlayerWithEnvironment, isSupported, isSupportedIn } from '../../../src/player.ts'
 import { browserEnvironment } from '../../../src/environment.ts'
 import { installBrowser } from '../helpers/browser.ts'
 import { countListeners } from '../helpers/listeners.ts'
@@ -90,6 +90,7 @@ test('createPlayer uses the real browser modes', async () => {
     }
     try {
         for (const mode of [PLAYER_MODE_AUDIO, PLAYER_MODE_AJAX, PLAYER_MODE_FETCH] as const) {
+            assert.equal(isSupported(mode), true, mode)
             const player = createPlayer({ loadPlayerMode: mode })
             player.addSoundToQueue({ soundAttributes: { id: 'a', source: { url: 'a.mp3' } } })
             assert.equal(player.getQueue().length, 1)
@@ -289,4 +290,35 @@ test('visibility: changing the hidden action while the page is hidden still undo
     await settle()
     assert.equal(t.player.isMuted(), false)
     await t.restore()
+})
+
+test('isSupported() answers what createPlayer() would: false where it throws not_supported', async () => {
+    const browser = installBrowser()
+    const environment = browserEnvironment(browser.globals)
+    const modes = [PLAYER_MODE_AUDIO, PLAYER_MODE_AJAX, PLAYER_MODE_FETCH] as const
+    const answers = (support: Environment['support']) => modes.map((mode) => isSupportedIn({ ...environment, support }, mode))
+    assert.deepEqual(answers({ audioContext: true, audioElement: true, fetch: true }), [true, true, true])
+    assert.deepEqual(answers({ audioContext: false, audioElement: true, fetch: true }), [false, false, false])
+    assert.deepEqual(answers({ audioContext: true, audioElement: false, fetch: true }), [false, true, true])
+    assert.deepEqual(answers({ audioContext: true, audioElement: true, fetch: false }), [true, true, false])
+    for (const support of [{ audioContext: true, audioElement: false, fetch: true }, { audioContext: true, audioElement: true, fetch: false }]) {
+        for (const mode of modes) {
+            const supported = isSupportedIn({ ...environment, support }, mode)
+            if (supported) {
+                await createPlayerWithEnvironment({ loadPlayerMode: mode }, { ...environment, support }).disconnect()
+            } else {
+                assert.throws(() => createPlayerWithEnvironment({ loadPlayerMode: mode }, { ...environment, support }), { code: 'not_supported' })
+            }
+        }
+    }
+    // the default mode is audio mode
+    assert.equal(isSupportedIn({ ...environment, support: { audioContext: true, audioElement: false, fetch: true } }), false)
+    await browser.restore()
+})
+
+test('isSupported() without a browser (server side rendering) is false, it does not throw', () => {
+    // node has no document
+    assert.equal(typeof (globalThis as { document?: unknown }).document, 'undefined')
+    assert.equal(isSupported(), false)
+    assert.equal(isSupported(PLAYER_MODE_FETCH), false)
 })

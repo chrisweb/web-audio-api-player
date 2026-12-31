@@ -156,6 +156,7 @@ interface Player {
 }
 
 declare function createPlayer(options?: PlayerOptions): Player;
+declare function isSupported(loadPlayerMode?: PlayerMode): boolean;
 
-export { AFTER_LOADING_PLAY, AFTER_LOADING_SEEK, PLAYER_MODE_AJAX, PLAYER_MODE_AUDIO, PLAYER_MODE_FETCH, PLAY_SOUND_FIRST, PLAY_SOUND_LAST, PLAY_SOUND_NEXT, PLAY_SOUND_PREVIOUS, PlayerError, SOUND_STATE_LOADING, SOUND_STATE_PAUSED, SOUND_STATE_PLAYING, SOUND_STATE_SEEKING, SOUND_STATE_STOPPED, VISIBILITY_HIDDEN_ACTION_MUTE, VISIBILITY_HIDDEN_ACTION_PAUSE, WHERE_IN_QUEUE_AT_END, WHERE_IN_QUEUE_AT_START, createPlayer };
+export { AFTER_LOADING_PLAY, AFTER_LOADING_SEEK, PLAYER_MODE_AJAX, PLAYER_MODE_AUDIO, PLAYER_MODE_FETCH, PLAY_SOUND_FIRST, PLAY_SOUND_LAST, PLAY_SOUND_NEXT, PLAY_SOUND_PREVIOUS, PlayerError, SOUND_STATE_LOADING, SOUND_STATE_PAUSED, SOUND_STATE_PLAYING, SOUND_STATE_SEEKING, SOUND_STATE_STOPPED, VISIBILITY_HIDDEN_ACTION_MUTE, VISIBILITY_HIDDEN_ACTION_PAUSE, WHERE_IN_QUEUE_AT_END, WHERE_IN_QUEUE_AT_START, createPlayer, isSupported };
 export type { AfterLoadingAction, CrossOrigin, OnCurrentSoundChangeCallback, OnEndedCallback, OnErrorCallback, OnLoadingCallback, OnPausedCallback, OnPlayingCallback, OnQueueChangeCallback, OnResumedCallback, OnSeekingCallback, OnStartedCallback, OnStoppedCallback, OnVolumeChangeCallback, PlayOptions, Player, PlayerErrorCode, PlayerMode, PlayerOptions, SoundAttributes, SoundId, SoundSource, SoundState, SoundView, SoundsQueueOptions, VisibilityHiddenAction, WhereInQueue, WhichSound };

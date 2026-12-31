@@ -26,8 +26,8 @@ License: CC BY-NC-SA 4.0, https://creativecommons.org/licenses/by-nc-sa/4.0/
 File: music/out_of_love_shirobon.mp3
 Changes: re-encoded to a smaller file (mp3, 112 kbit/s)
 
-Song: City Streets 1 (Double Dragon Neon)
-Artist: Jake "virt" Kaufman (https://virt.bandcamp.com/)
+Song: City Streets 1 (Double Dragon 1 - Mission 1)
+Artist: Jake Kaufman (https://virt.bandcamp.com/)
 Source: https://virt.bandcamp.com/track/city-streets-1-double-dragon-1-mission-1
 License: CC BY-NC-SA 4.0, https://creativecommons.org/licenses/by-nc-sa/4.0/
 File: music/city_streets_1_virt.mp3

@@ -95,6 +95,15 @@ for (const browserName of browserNames()) {
             })
 
             for (const mode of MODES) {
+                test(`isSupported() is true in this browser [${mode}]`, async () => {
+                    const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
+                        const { isSupported } = await import('/player.js')
+                        return isSupported(mode)
+                    }, mode)
+                    assert.equal(r, true)
+                    assert.deepEqual(errors, [])
+                })
+
                 test(`disconnect() removes the visibility listener [${mode}]`, async () => {
                     const { result: r, errors, countListeners } = await runInPlayerPage(browser, build, async (mode) => {
                         const { createPlayer } = await import('/player.js')

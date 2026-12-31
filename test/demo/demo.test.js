@@ -245,6 +245,106 @@ for (const browserName of browserNames()) {
             assert.deepEqual(errors, [])
         })
 
+        test('two quick rebuilds of the player keep playing', async () => {
+            const { page, errors } = await openDemo(browser)
+            await page.click('#play')
+            await waitPlaying(page, 1)
+            const before = seconds(await text(page, '#time'))
+            await page.focus('input[name="volumeTransitionTime"]')
+            await page.keyboard.press('ArrowRight')
+            await page.keyboard.press('ArrowRight')
+            await waitPlaying(page, before)
+            assert.equal(await playingSources(page), 1)
+            assert.ok((await text(page, '#code')).includes('volumeTransitionTime: 200,'))
+            assert.deepEqual(errors, [])
+        })
+
+        test('Next after a mode switch while paused plays the song after the remembered one', async () => {
+            const { page, errors } = await openDemo(browser)
+            await page.click('#play')
+            await waitPlaying(page)
+            await page.click('#next')
+            await page.waitForFunction((title) => document.getElementById('now-playing').textContent.includes(title), playlist[1].title)
+            await waitPlaying(page)
+            await page.click('#play')
+            await page.waitForFunction(() => document.getElementById('play').textContent === 'Play')
+            const paused = seconds(await text(page, '#time'))
+            await page.selectOption('select[name="loadPlayerMode"]', 'player_mode_ajax')
+            // the remembered song and its position stay on the page
+            assert.ok((await text(page, '#now-playing')).includes(playlist[1].title))
+            assert.ok(Math.abs(seconds(await text(page, '#time')) - paused) <= 1, await text(page, '#time'))
+            await page.click('#next')
+            await page.waitForFunction((title) => document.getElementById('now-playing').textContent.includes(title), playlist[2].title)
+            await waitPlaying(page)
+            assert.deepEqual(errors, [])
+        })
+
+        test('mute stays when the player gets rebuilt', async () => {
+            const { page, errors } = await openDemo(browser)
+            await page.click('#play')
+            await waitPlaying(page)
+            await page.click('#mute')
+            await page.waitForFunction(() => document.getElementById('mute').textContent === 'Unmute')
+            const before = seconds(await text(page, '#time'))
+            await page.selectOption('select[name="loadPlayerMode"]', 'player_mode_fetch')
+            await waitPlaying(page, before)
+            assert.equal(await text(page, '#mute'), 'Unmute')
+            assert.deepEqual(errors, [])
+        })
+
+        test('the now-playing links keep the keyboard focus while the song plays', async () => {
+            const { page, errors } = await openDemo(browser)
+            await page.click('#play')
+            await waitPlaying(page)
+            await page.focus('#now-playing a')
+            await page.waitForTimeout(700)
+            assert.equal(await evaluateInPage(page, () => document.activeElement?.closest('#now-playing') !== null), true)
+            assert.deepEqual(errors, [])
+        })
+
+        test('the waveform works with the keyboard', async () => {
+            const { page, errors } = await openDemo(browser)
+            assert.equal(await page.getAttribute('#waveform', 'role'), 'slider')
+            await page.focus('#waveform')
+            await page.keyboard.press('ArrowRight')
+            await page.keyboard.press('ArrowRight')
+            assert.ok(seconds(await text(page, '#time')) > 0, await text(page, '#time'))
+            assert.equal(songRequests, 0)
+            assert.deepEqual(errors, [])
+        })
+
+        test('a waveform click while the rebuilt player loads the song seeks there', async () => {
+            const { page, errors } = await openDemo(browser)
+            await page.click('#play')
+            await waitPlaying(page)
+            // a slow network: the click comes while the new player downloads the song
+            await page.route('**/music/**', async (route) => {
+                await new Promise((resolve) => { setTimeout(resolve, 1500) })
+                await route.continue()
+            })
+            await page.selectOption('select[name="loadPlayerMode"]', 'player_mode_ajax')
+            await page.waitForTimeout(300)
+            await clickWaveform(page, 0.8)
+            const target = playlist[0].durationInSeconds * 0.8
+            await waitPlaying(page, target - 2)
+            // the display shows the click until the first progress report: read it after a few
+            await page.waitForTimeout(800)
+            assert.ok(seconds(await text(page, '#time')) >= target - 2, await text(page, '#time'))
+            assert.deepEqual(errors, [])
+        })
+
+        test('the status line stays in the accessibility tree, the hints name the betas and the related pages', async () => {
+            const { page, errors } = await openDemo(browser)
+            assert.notEqual(await page.$eval('#status', (element) => getComputedStyle(element).display), 'none')
+            const code = await page.textContent('.code')
+            assert.ok(code.includes('npm i web-audio-api-player@beta waveform-visualizer@beta'))
+            const links = await page.$$eval('.projects a', (anchors) => anchors.map((anchor) => anchor.href))
+            for (const url of ['https://github.com/chrisweb/waveform-visualizer', 'https://github.com/chrisweb/waveform-data-generator', 'https://chrisweb.github.io/waveform-visualizer/', 'https://chrisweb.github.io/waveform-data-generator/']) {
+                assert.ok(links.includes(url), url)
+            }
+            assert.deepEqual(errors, [])
+        })
+
         test('every song is credited', async () => {
             const { page, errors } = await openDemo(browser)
             const credits = await evaluateInPage(page, () => [...document.querySelectorAll('#credits li')].map((item) => ({

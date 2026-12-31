@@ -362,10 +362,6 @@ progress {
     flex-basis: 100%;
 }
 
-#status:empty {
-    display: none;
-}
-
 .playlist,
 .music {
     padding-inline: clamp(1rem, 4vw, 3.5rem);

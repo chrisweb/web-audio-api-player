@@ -213,7 +213,7 @@ function codecMimeTypes(codec) {
     }
     return mimeTypes;
 }
-function isSupported(source, canPlayType) {
+function isSupported$1(source, canPlayType) {
     if (source.codec === undefined) {
         return true;
     }
@@ -226,7 +226,7 @@ function isSupported(source, canPlayType) {
 // the first supported source wins, unless a later supported source is marked as preferred
 function chooseSource(sources, baseUrl, canPlayType, soundId) {
     var _a, _b;
-    const supported = sources.filter((source) => isSupported(source, canPlayType));
+    const supported = sources.filter((source) => isSupported$1(source, canPlayType));
     const chosen = (_a = supported.find((source) => source.isPreferred === true)) !== null && _a !== void 0 ? _a : supported[0];
     if (chosen === undefined) {
         throw new PlayerError('no_supported_source', `none of the sources of sound "${String(soundId)}" can be played by this browser`, { soundId });
@@ -1079,21 +1079,40 @@ const RESUME_TIMEOUT = 1000;
 function createPlayer(options = {}) {
     return createPlayerWithEnvironment(options, browserEnvironment());
 }
+// why a browser can't run a player in this mode, null when it can (createPlayer throws not_supported then)
+function unsupported(environment, loadPlayerMode, hasOwnAudioContext) {
+    if (!environment.support.audioContext && !hasOwnAudioContext) {
+        return 'this browser has no Web Audio API (AudioContext)';
+    }
+    if (loadPlayerMode === PLAYER_MODE_AUDIO && !environment.support.audioElement) {
+        return 'this browser has no audio element';
+    }
+    if (loadPlayerMode === PLAYER_MODE_FETCH && !environment.support.fetch) {
+        return 'this browser has no fetch()';
+    }
+    return null;
+}
+// whether createPlayer() works in this browser (with your own audioContext it can work anyway)
+function isSupported(loadPlayerMode = PLAYER_MODE_AUDIO) {
+    // no browser: server side rendering
+    if (typeof globalThis.document === 'undefined') {
+        return false;
+    }
+    return isSupportedIn(browserEnvironment(), loadPlayerMode);
+}
+function isSupportedIn(environment, loadPlayerMode = PLAYER_MODE_AUDIO) {
+    return unsupported(environment, loadPlayerMode, false) === null;
+}
 // createPlayer with another browser (tests) and, for tests, another player mode
 function createPlayerWithEnvironment(userOptions, environment, createMode) {
     const options = playerOptionsOf(userOptions);
     const isAudioMode = options.loadPlayerMode === PLAYER_MODE_AUDIO;
     assertVolume(options.volume);
-    if (!environment.support.audioContext && userOptions.audioContext === undefined) {
-        throw new PlayerError('not_supported', 'this browser has no Web Audio API (AudioContext)');
-    }
-    if (isAudioMode && !environment.support.audioElement) {
-        throw new PlayerError('not_supported', 'this browser has no audio element');
+    const reason = unsupported(environment, options.loadPlayerMode, userOptions.audioContext !== undefined);
+    if (reason !== null) {
+        throw new PlayerError('not_supported', reason);
     }
     const isFetchMode = options.loadPlayerMode === PLAYER_MODE_FETCH;
-    if (isFetchMode && !environment.support.fetch) {
-        throw new PlayerError('not_supported', 'this browser has no fetch()');
-    }
     let volume = readInitialVolume(options.volume, options.persistVolume, environment.storage);
     let muted = false;
     const graph = createAudioGraph(environment, { audioContext: userOptions.audioContext, gain: volumeToGain(volume), volumeTransitionTime: options.volumeTransitionTime, resumeTimeout: RESUME_TIMEOUT });
@@ -1333,6 +1352,10 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
             }
             return view;
         }
+        // the offset is the position from now on: a seek while the sound loads wins (the last call)
+        if (playTimeOffset !== undefined) {
+            record.position = playTimeOffset;
+        }
         try {
             await loadIfNeeded(record);
         }
@@ -1344,12 +1367,21 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         }
         // the audio context runs before anything starts (rejects with play_not_allowed while
         // the browser keeps audio locked)
-        await resuming;
+        try {
+            await resuming;
+        }
+        catch (error) {
+            // a newer action took over: this play() resolves without doing anything
+            if (generation !== operation) {
+                return view;
+            }
+            throw error;
+        }
         if (generation !== operation) {
             return view;
         }
         const isResume = record.state === SOUND_STATE_PAUSED;
-        const position = playTimeOffset !== null && playTimeOffset !== void 0 ? playTimeOffset : record.position;
+        const position = record.position;
         let started;
         try {
             started = await mode.start(record, position, () => onSoundEnded(record));
@@ -1695,5 +1727,5 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
     };
 }
 
-export { AFTER_LOADING_PLAY, AFTER_LOADING_SEEK, PLAYER_MODE_AJAX, PLAYER_MODE_AUDIO, PLAYER_MODE_FETCH, PLAY_SOUND_FIRST, PLAY_SOUND_LAST, PLAY_SOUND_NEXT, PLAY_SOUND_PREVIOUS, PlayerError, SOUND_STATE_LOADING, SOUND_STATE_PAUSED, SOUND_STATE_PLAYING, SOUND_STATE_SEEKING, SOUND_STATE_STOPPED, VISIBILITY_HIDDEN_ACTION_MUTE, VISIBILITY_HIDDEN_ACTION_PAUSE, WHERE_IN_QUEUE_AT_END, WHERE_IN_QUEUE_AT_START, createPlayer };
+export { AFTER_LOADING_PLAY, AFTER_LOADING_SEEK, PLAYER_MODE_AJAX, PLAYER_MODE_AUDIO, PLAYER_MODE_FETCH, PLAY_SOUND_FIRST, PLAY_SOUND_LAST, PLAY_SOUND_NEXT, PLAY_SOUND_PREVIOUS, PlayerError, SOUND_STATE_LOADING, SOUND_STATE_PAUSED, SOUND_STATE_PLAYING, SOUND_STATE_SEEKING, SOUND_STATE_STOPPED, VISIBILITY_HIDDEN_ACTION_MUTE, VISIBILITY_HIDDEN_ACTION_PAUSE, WHERE_IN_QUEUE_AT_END, WHERE_IN_QUEUE_AT_START, createPlayer, isSupported };
 //# sourceMappingURL=index.js.map

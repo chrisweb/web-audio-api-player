@@ -2,6 +2,7 @@
 // the "after" code of MIGRATION.md, so the guide can't drift from the API
 import {
     createPlayer,
+    isSupported,
     PlayerError,
     PLAY_SOUND_NEXT,
     SOUND_STATE_PLAYING,
@@ -40,6 +41,9 @@ export async function migrated(): Promise<boolean> {
         }
     }
     await player.resetQueue()
+    // CURRENT_SOUND and setPositionInSeconds(seconds, sound) are gone
+    await player.play()
+    await player.play({ whichSound: sound.id, playTimeOffset: 30 })
     const muted: boolean = player.isMuted()
-    return muted
+    return muted && isSupported()
 }

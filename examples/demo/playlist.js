@@ -167,8 +167,8 @@ export const playlist = [
     },
     {
         id: "city-streets-1",
-        title: "City Streets 1 (Double Dragon Neon)",
-        artist: "Jake \"virt\" Kaufman",
+        title: "City Streets 1 (Double Dragon 1 - Mission 1)",
+        artist: "Jake Kaufman",
         artistUrl: "https://virt.bandcamp.com/",
         sourceUrl: "https://virt.bandcamp.com/track/city-streets-1-double-dragon-1-mission-1",
         license: "CC BY-NC-SA 4.0",

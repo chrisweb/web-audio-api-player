@@ -65,6 +65,8 @@ const CREATION_OPTIONS = ['loadPlayerMode', 'playNextOnEnded', 'volumeTransition
 
 let shownSong = playlist[0]
 let shownTime = 0
+// the song of the credit line under the player
+let creditedSong = null
 
 // the layout of the waveform-visualizer demo page: the whole song in the width of the page
 const waveform = new Waveform({
@@ -82,6 +84,12 @@ const waveform = new Waveform({
         peakTopProgressFillStyle: 'var(--played-top)',
         peakBottomProgressFillStyle: 'var(--played-bottom)',
     },
+    // a slider for keyboards and screen readers, and seeking by dragging
+    slider: {
+        label: 'Position in the song',
+        valueText: (percent) => `${formatTime(shownSong.durationInSeconds * percent / 100)} of ${formatTime(shownSong.durationInSeconds)}`,
+    },
+    dragToSeek: true,
     waveformClickCallback: (percent) => { seek(percent) },
 })
 document.documentElement.style.setProperty('--horizon', '60%')
@@ -96,11 +104,14 @@ function show(song, seconds) {
     find('time').textContent = formatTime(seconds)
     find('duration').textContent = formatTime(song.durationInSeconds)
     waveform.draw(seconds / song.durationInSeconds * 100)
-    find('now-playing').innerHTML = ''
-    find('now-playing').append(...creditOf(song))
-    document.querySelectorAll('#playlist button').forEach((button) => {
-        button.setAttribute('aria-current', String(button.dataset.id === song.id))
-    })
+    // only for another song: the links keep the focus and taps while the song plays
+    if (song !== creditedSong) {
+        creditedSong = song
+        find('now-playing').replaceChildren(...creditOf(song))
+        document.querySelectorAll('#playlist button').forEach((button) => {
+            button.setAttribute('aria-current', String(button.dataset.id === song.id))
+        })
+    }
 
 }
 
@@ -144,6 +155,8 @@ function showError(error) {
 let player = null
 // a new player starts with the first song: the song and the time of the previous player, for the next play
 let pending = null
+// whether the visitor wants the music to play: a new player continues then
+let wantsToPlay = false
 
 function soundAttributes(song) {
 
@@ -160,23 +173,25 @@ function soundAttributes(song) {
         onResumed: () => { showPlaying(true) },
         onPaused: () => { showPlaying(false) },
         onStopped: () => { showPlaying(false) },
-        onEnded: (willPlayNext) => { if (!willPlayNext) { showPlaying(false); show(song, 0) } },
+        onEnded: (willPlayNext) => {
+            if (!willPlayNext) {
+                wantsToPlay = false
+                showPlaying(false)
+                show(song, 0)
+            }
+        },
     }
 
 }
 
 function buildPlayer() {
 
-    let resume = null
+    // what the page shows is where the new player continues (the old one may still be loading)
+    const wasMuted = player !== null && player.isMuted()
     if (player !== null) {
-        const sound = player.getCurrentSound()
-        if (sound !== null) {
-            const isPlaying = sound.state === SOUND_STATE_PLAYING || sound.state === SOUND_STATE_SEEKING
-            resume = { id: sound.id, time: sound.getCurrentTime(), isPlaying }
-        }
         player.disconnect().catch(showError)
+        pending = { id: shownSong.id, time: shownTime }
     }
-    pending = resume === null ? null : { id: resume.id, time: resume.time }
 
     player = createPlayer({
         ...readOptions(),
@@ -185,16 +200,19 @@ function buildPlayer() {
             // a new player makes its first song the current one: the page keeps showing the remembered one
             if (sound !== null && (pending === null || pending.id === sound.id)) {
                 find('loading').value = 0
-                show(songOf(sound.id), sound.getCurrentTime())
+                show(songOf(sound.id), pending === null ? sound.getCurrentTime() : pending.time)
             }
         },
         onVolumeChange: (volume, isMuted) => { showVolume(volume, isMuted) },
     })
     player.addSoundsToQueue(playlist.map((song) => ({ soundAttributes: soundAttributes(song) })))
-    showVolume(player.getVolume(), player.isMuted())
+    if (wasMuted) {
+        player.mute().catch(showError)
+    }
+    showVolume(player.getVolume(), wasMuted)
 
     showPlaying(false)
-    if (resume?.isPlaying) {
+    if (pending !== null && wantsToPlay) {
         // the change of the setting is a user interaction: the browser lets it play
         play()
     }
@@ -204,19 +222,56 @@ function buildPlayer() {
 function play(whichSound) {
 
     showStatus('')
+    wantsToPlay = true
     const options = whichSound === undefined ? {} : { whichSound }
-    if (pending !== null && (whichSound === undefined || whichSound === pending.id)) {
-        options.whichSound = pending.id
-        options.playTimeOffset = pending.time
+    const remembered = pending
+    if (remembered !== null && (whichSound === undefined || whichSound === remembered.id)) {
+        options.whichSound = remembered.id
+        options.playTimeOffset = remembered.time
         pending = null
     }
-    player.play(options).catch(showError)
+    player.play(options).catch((error) => {
+        // the browser didn't let it play: the next press of Play continues there
+        if (remembered !== null && pending === null && error instanceof PlayerError && error.code === 'play_not_allowed') {
+            pending = { id: remembered.id, time: shownTime }
+        }
+        wantsToPlay = false
+        showError(error)
+    })
+
+}
+
+// the song before or after the remembered one of a new player
+function neighbourOf(id, step) {
+
+    const index = playlist.findIndex((song) => song.id === id) + step
+    if (index >= 0 && index < playlist.length) {
+        return playlist[index].id
+    }
+    return settings.elements.loopQueue.checked ? playlist[(index + playlist.length) % playlist.length].id : null
+}
+
+function skip(step) {
+
+    showStatus('')
+    if (pending !== null) {
+        const id = neighbourOf(pending.id, step)
+        if (id !== null) {
+            pending = null
+            play(id)
+        }
+        return
+    }
+    wantsToPlay = true
+    const skipping = step > 0 ? player.next() : player.previous()
+    skipping.catch(showError)
 
 }
 
 function seek(percent) {
 
-    if (pending !== null) {
+    // a new player that didn't play the remembered song yet
+    if (pending !== null && player.getCurrentSound()?.id !== pending.id) {
         pending.time = shownSong.durationInSeconds * percent / 100
         show(shownSong, pending.time)
         return
@@ -267,6 +322,8 @@ function writeCode() {
         '    canvasElement: document.querySelector(\'canvas\'),',
         '    data: songs[0].peaks,',
         '    layout: { fitContainer: true },',
+        '    slider: { label: \'Position in the song\' },',
+        '    dragToSeek: true,',
         '    waveformClickCallback: (percent) => {',
         '        player.setPosition(percent).catch(console.error)',
         '    },',
@@ -276,7 +333,10 @@ function writeCode() {
         ...lines.map(([name, value]) => `    ${name}: ${value},`),
         '    onError: (error) => { console.error(error.code, error.message) },',
         '    onCurrentSoundChange: (sound) => {',
-        '        waveform.setWaveData(songs.find((song) => song.id === sound.id).peaks)',
+        '        const song = songs.find((song) => song.id === sound?.id)',
+        '        if (song !== undefined) {',
+        '            waveform.setWaveData(song.peaks)',
+        '        }',
         '    },',
         '})',
         '',
@@ -285,11 +345,13 @@ function writeCode() {
         '        id: song.id,',
         '        source: { url: song.url, codec: \'mp3\' },',
         ...(loop ? ['        loop: true,'] : []),
-        '        onPlaying: (percent) => { waveform.draw(percent) },',
+        '        // percent is a whole number: the play time moves the waveform smoothly',
+        '        onPlaying: (_percent, duration, playTime) => { waveform.draw(playTime / duration * 100) },',
         '    },',
         '})))',
         '',
         '// browsers only play audio after a user interaction',
+        'const playButton = document.querySelector(\'#play\')',
         'playButton.addEventListener(\'click\', () => {',
         '    player.play().catch(console.error)',
         '})',
@@ -309,11 +371,17 @@ function applyTheme() {
 
 let builtWith = null
 
-function applySettings() {
+function showRangeValues() {
 
     settings.querySelectorAll('input[type="range"]').forEach((input) => {
         input.parentElement.querySelector('output').textContent = `${input.value}${input.dataset.unit}`
     })
+
+}
+
+function applySettings() {
+
+    showRangeValues()
     applyTheme()
 
     const options = readOptions()
@@ -333,31 +401,39 @@ function applySettings() {
 
 }
 
-settings.addEventListener('input', applySettings)
+// a slider sends input at every step: its value shows right away, the player gets rebuilt
+// once it is set (change), else every step of a drag would start a new player
+settings.addEventListener('input', (event) => {
+    if (event.target.type === 'range') {
+        showRangeValues()
+        writeCode()
+    } else {
+        applySettings()
+    }
+})
+settings.addEventListener('change', (event) => {
+    if (event.target.type === 'range') {
+        applySettings()
+    }
+})
 settings.addEventListener('submit', (event) => { event.preventDefault() })
 systemTheme.addEventListener('change', applyTheme)
 
 // the controls
 
 playButton.addEventListener('click', () => {
-    if (isPlaying()) {
+    // also while a song still loads: a pause cancels it
+    if (wantsToPlay || isPlaying()) {
+        wantsToPlay = false
+        showPlaying(false)
         player.pause().catch(showError)
     } else {
         play()
     }
 })
 
-find('previous').addEventListener('click', () => {
-    pending = null
-    showStatus('')
-    player.previous().catch(showError)
-})
-
-find('next').addEventListener('click', () => {
-    pending = null
-    showStatus('')
-    player.next().catch(showError)
-})
+find('previous').addEventListener('click', () => { skip(-1) })
+find('next').addEventListener('click', () => { skip(1) })
 
 find('mute').addEventListener('click', () => {
     (player.isMuted() ? player.unMute() : player.mute()).catch(showError)

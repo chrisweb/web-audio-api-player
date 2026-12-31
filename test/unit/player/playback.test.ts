@@ -486,3 +486,37 @@ test('loadSound() and setPosition() still reject when the load fails', async () 
     await assert.rejects(t.player.setPosition(50), { name: 'PlayerError', code: 'decode_failed' })
     await t.restore()
 })
+
+test('a setPosition() while play({ playTimeOffset }) loads wins: the last call', async () => {
+    const t = createTestPlayer()
+    t.control.manualLoads = true
+    t.add('a')
+    const playing = t.player.play({ playTimeOffset: 3 })
+    await settle()
+    await t.player.setPositionInSeconds(6)
+    t.control.finishLoad('a')
+    await playing
+    assert.deepEqual(t.control.calls.filter((call) => call.startsWith('start')), ['start a 6'])
+    await t.restore()
+})
+
+test('a superseded play() resolves, also when its audio context did not start', async () => {
+    const t = createTestPlayer({}, {}, (environment) => ({
+        ...environment,
+        createAudioContext: () => {
+            const context = environment.createAudioContext()
+            context.resume = () => new Promise(() => {})
+            return context
+        },
+        // the browser says no: resume() rejects with play_not_allowed right away
+        isAudioAllowed: () => false,
+    }))
+    t.control.manualLoads = true
+    const sound = t.add('a')
+    const playing = t.player.play()
+    await settle()
+    await t.player.pause()
+    t.control.finishLoad('a')
+    assert.equal(await playing, sound)
+    await t.restore()
+})

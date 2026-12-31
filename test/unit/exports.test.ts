@@ -23,5 +23,6 @@ test('should expose the public api', async () => {
         'WHERE_IN_QUEUE_AT_END',
         'WHERE_IN_QUEUE_AT_START',
         'createPlayer',
+        'isSupported',
     ])
 })

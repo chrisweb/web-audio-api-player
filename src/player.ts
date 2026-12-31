@@ -112,6 +112,33 @@ export function createPlayer(options: PlayerOptions = {}): Player {
     return createPlayerWithEnvironment(options, browserEnvironment())
 }
 
+// why a browser can't run a player in this mode, null when it can (createPlayer throws not_supported then)
+function unsupported(environment: Environment, loadPlayerMode: PlayerMode, hasOwnAudioContext: boolean): string | null {
+    if (!environment.support.audioContext && !hasOwnAudioContext) {
+        return 'this browser has no Web Audio API (AudioContext)'
+    }
+    if (loadPlayerMode === PLAYER_MODE_AUDIO && !environment.support.audioElement) {
+        return 'this browser has no audio element'
+    }
+    if (loadPlayerMode === PLAYER_MODE_FETCH && !environment.support.fetch) {
+        return 'this browser has no fetch()'
+    }
+    return null
+}
+
+// whether createPlayer() works in this browser (with your own audioContext it can work anyway)
+export function isSupported(loadPlayerMode: PlayerMode = PLAYER_MODE_AUDIO): boolean {
+    // no browser: server side rendering
+    if (typeof (globalThis as { document?: unknown }).document === 'undefined') {
+        return false
+    }
+    return isSupportedIn(browserEnvironment(), loadPlayerMode)
+}
+
+export function isSupportedIn(environment: Environment, loadPlayerMode: PlayerMode = PLAYER_MODE_AUDIO): boolean {
+    return unsupported(environment, loadPlayerMode, false) === null
+}
+
 // createPlayer with another browser (tests) and, for tests, another player mode
 export function createPlayerWithEnvironment(userOptions: PlayerOptions, environment: Environment, createMode?: (graph: AudioGraph) => PlaybackMode): Player {
 
@@ -119,16 +146,11 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
     const isAudioMode = options.loadPlayerMode === PLAYER_MODE_AUDIO
 
     assertVolume(options.volume)
-    if (!environment.support.audioContext && userOptions.audioContext === undefined) {
-        throw new PlayerError('not_supported', 'this browser has no Web Audio API (AudioContext)')
-    }
-    if (isAudioMode && !environment.support.audioElement) {
-        throw new PlayerError('not_supported', 'this browser has no audio element')
+    const reason = unsupported(environment, options.loadPlayerMode, userOptions.audioContext !== undefined)
+    if (reason !== null) {
+        throw new PlayerError('not_supported', reason)
     }
     const isFetchMode = options.loadPlayerMode === PLAYER_MODE_FETCH
-    if (isFetchMode && !environment.support.fetch) {
-        throw new PlayerError('not_supported', 'this browser has no fetch()')
-    }
 
     let volume = readInitialVolume(options.volume, options.persistVolume, environment.storage)
     let muted = false
@@ -389,6 +411,10 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
             }
             return view
         }
+        // the offset is the position from now on: a seek while the sound loads wins (the last call)
+        if (playTimeOffset !== undefined) {
+            record.position = playTimeOffset
+        }
         try {
             await loadIfNeeded(record)
         } catch (error) {
@@ -399,12 +425,20 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         }
         // the audio context runs before anything starts (rejects with play_not_allowed while
         // the browser keeps audio locked)
-        await resuming
+        try {
+            await resuming
+        } catch (error) {
+            // a newer action took over: this play() resolves without doing anything
+            if (generation !== operation) {
+                return view
+            }
+            throw error
+        }
         if (generation !== operation) {
             return view
         }
         const isResume = record.state === SOUND_STATE_PAUSED
-        const position = playTimeOffset ?? record.position
+        const position = record.position
         let started: boolean
         try {
             started = await mode.start(record, position, () => onSoundEnded(record))

@@ -2,6 +2,7 @@
 // an app using every public export with strict typescript
 import {
     createPlayer,
+    isSupported,
     PlayerError,
     PLAYER_MODE_AUDIO,
     PLAYER_MODE_AJAX,
@@ -60,6 +61,7 @@ const options: PlayerOptions = {
     onQueueChange: (queue: readonly SoundView[]) => queue.length,
 }
 
+const supported: boolean = isSupported(PLAYER_MODE_FETCH) && isSupported()
 const player: Player = createPlayer(options)
 const source: SoundSource = { url: 'a.mp3', codec: 'mp3', isPreferred: true }
 const attributes: SoundAttributes = {
@@ -84,5 +86,5 @@ export async function useEverything(): Promise<unknown[]> {
     sound.setLoop(true)
     sound.setGain(0.5)
     const isError = new PlayerError('invalid_argument', 'example') instanceof Error
-    return [played, loaded, state, states, time, duration, after, choices, isError, await player.getAudioContext()]
+    return [played, loaded, state, states, time, duration, after, choices, isError, supported, await player.getAudioContext()]
 }

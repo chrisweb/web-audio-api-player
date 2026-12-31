@@ -64,6 +64,8 @@ sound.loop = true
 sound.setLoop(true)
 ```
 
+sounds also don't take callbacks or other attributes after they got added: give them in the sound attributes of `addSoundToQueue()`. Their `source` is always an array, `playTime` is `getCurrentTime()`, and `arrayBuffer` and `seekPercentage` are attributes you give, not fields of the sound. `getQueue()` returns a frozen array.
+
 the internal fields are gone: `sourceNode`, `gainNode`, `isReadyToPLay`, `isBuffered`, `isBuffering`, `audioBufferDate`, `firstTimePlayed`, `isConnectToPlayerGain`, `elapsedPlayTime`, `startTime`, `playTimeOffset` and `durationSetManually`. Use `state` instead of the booleans (`SOUND_STATE_LOADING` is new), and `getCurrentTime()` for the position. `id`, `state`, `source`, `url`, `codec`, `duration`, `loadingProgress`, `playedTimePercentage`, `loop`, `gain`, `audioBuffer`, `audioElement` and the functions `getCurrentTime()`, `getDuration()`, `setDuration()`, `setLoop()`, `getLoop()` stay, `setGain()` is new.
 
 ### `play()` resolves once audio plays, and rejects with a `PlayerError`
@@ -93,6 +95,24 @@ const player = createPlayer({
 })
 ```
 
+### `CURRENT_SOUND` and the second argument of `setPositionInSeconds()` are gone
+
+```ts
+// 5
+player.play({ whichSound: PlayerCore.CURRENT_SOUND })
+player.setPositionInSeconds(30, sound)
+
+// 6: no whichSound plays the current sound; setPositionInSeconds() moves the current sound
+player.play()
+await player.play({ whichSound: sound.id, playTimeOffset: 30 })
+```
+
+in javascript a second argument to `setPositionInSeconds()` gets ignored, it moves the current sound, not the one you give
+
+### the classes are gone
+
+`PlayerCore`, `PlayerSound` and their protected members don't exist anymore, a player can't be subclassed, wrap it in your own functions instead
+
 ### `reset()` is gone
 
 ```ts
@@ -119,6 +139,10 @@ const muted = player.getVolume() === 0
 const muted = player.isMuted()
 ```
 
+### `visibilityWatch: true` works now
+
+in version 5 the `visibilityWatch` option had no effect unless you also called `setVisibilityWatch(true)`. In version 6 the option works: if your options already have `visibilityWatch: true`, the sound now pauses (or gets muted, `visibilityHiddenAction`) when the visitor switches to another tab or locks the phone, and plays again when the page shows again. Remove the option if you don't want that.
+
 ### other changes in behaviour
 
 - `onResumed` only fires after a pause, not after a seek anymore
@@ -130,7 +154,8 @@ const muted = player.isMuted()
 - in audio mode `loadSound()` of another sound stops the current one (there is one audio element), with `onStopped`
 - a load that is still running gets cancelled when the sound gets stopped or another one plays (ajax and fetch mode)
 - `getAudioContext()` can return a suspended context before the first user interaction
-- `disconnect()` also removes the listeners on the page, calling it twice is fine, every other function of a disconnected player throws a `disconnected` error
+- `disconnect()` also removes the listeners on the page, calling it twice is fine, afterwards the functions that act reject or throw a `disconnected` error (the getters keep answering)
+- `createPlayer()` throws a `PlayerError` with the code `not_supported` in a browser without the Web Audio API (version 5 threw an Error with the message "audio context is not supported by this device"), the new `isSupported()` tells before
 - `setVolume()`, `mute()`, `unMute()` and `resetQueue()` return promises
 - the prefixed Page Visibility API (`msHidden`, `webkitHidden`) is gone, the browsers that needed it are below 0.05% of the usage
 
@@ -146,3 +171,4 @@ version 6 runs in Chrome 71, Edge 79, Firefox 65, Safari 12.1 (iOS 12.2), Samsun
 - player-level callbacks `onError`, `onVolumeChange`, `onCurrentSoundChange`, `onQueueChange`
 - `addSoundsToQueue()`, and `whereInQueue: { afterSoundId }` to put a sound after another one
 - loads get cancelled when they aren't needed anymore
+- `isSupported(loadPlayerMode?)`: whether the browser can run the player, before creating it (false during server side rendering too)
