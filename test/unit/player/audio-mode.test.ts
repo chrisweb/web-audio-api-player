@@ -69,3 +69,18 @@ test('a third crossfade takes the element of the sound that already fades out, t
     await settle()
     await t.restore()
 })
+
+test('loadSound() that takes the element of a sound that fades out halts it without onStopped, like the end of its fade', async () => {
+    const t = createAudioModePlayer()
+    const stopped: string[] = []
+    const a = t.player.addSoundToQueue({ soundAttributes: { id: 'a', source: { url: 'a.mp3', codec: 'mp3' }, onStopped: () => stopped.push('a') } })
+    t.add('b')
+    const c = t.add('c')
+    await t.player.play()
+    await t.player.play({ whichSound: 'b', fade: 400 })
+    await sleep(50)
+    await t.player.loadSound(c)
+    assert.equal(a.state, STOPPED)
+    assert.deepEqual(stopped, [])
+    await t.restore()
+})

@@ -335,3 +335,39 @@ test('pause({ fade }) during a crossfade fades the sound that leaves out too, th
     assert.equal(t.player.getChannel().isPlaying(), false)
     await t.restore()
 })
+
+test('stop({ fade }) while the sound of a crossfade still loads fades the sound that leaves out', async () => {
+    const t = createTestPlayer()
+    const a = t.add('a')
+    const b = t.add('b')
+    await t.player.play()
+    t.control.manualLoads = true
+    const playing = t.player.play({ whichSound: 'b', fade: 200 })
+    await settle()
+    const stopping = t.player.stop({ fade: 60 })
+    await settle()
+    assert.equal(a.state, PLAYING)
+    assert.deepEqual(curves(await t.automationOf('a')).pop(), [1, 0])
+    await stopping
+    await sleep(100)
+    assert.deepEqual([a.state, b.state], [STOPPED, STOPPED])
+    t.control.finishLoad('b')
+    await playing
+    assert.equal(t.player.getChannel().isPlaying(), false)
+    await t.restore()
+})
+
+test('the page hidden during pause({ fade }): the pause of the app wins, the sound doesn\'t play again when the page shows', async () => {
+    const t = createTestPlayer({ visibilityWatch: true })
+    const a = t.add('a')
+    await t.player.play()
+    const pausing = t.player.pause({ fade: 100 })
+    await settle()
+    t.hide(true)
+    await pausing
+    await settle()
+    t.hide(false)
+    await settle()
+    assert.equal(a.state, PAUSED)
+    await t.restore()
+})

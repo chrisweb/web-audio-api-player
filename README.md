@@ -321,7 +321,7 @@ await player.disconnect()
 * `persistVolume`: [boolean] (default: true) the player saves the volume in the browser's localstorage (the key is `WebAudioAPIPlayerVolume`), when the page gets reloaded or the user comes back later, the player starts with that volume
 * `loadPlayerMode`: (default: `PLAYER_MODE_AUDIO`) how sounds get loaded and played: `PLAYER_MODE_AUDIO`, `PLAYER_MODE_AJAX` or `PLAYER_MODE_FETCH`, for more info read the [player modes explained](#player-modes-explained) chapter
 * `audioContext`: [AudioContext] (default: none) your own [AudioContext](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext), the player uses it instead of creating one and never suspends or closes it (the other sounds of your app on it keep playing), see [advanced usage](#advanced-usage)
-* `addAudioElementsToDom`: [boolean] (default: false) in audio mode, the player's audio element is by default not added to the DOM, set this option to true to add it
+* `addAudioElementsToDom`: [boolean] (default: false) in audio mode, the player's audio elements (two per channel) are by default not added to the DOM, set this option to true to add them (the first one of the default channel has the id `web-audio-api-player`)
 * `volumeTransitionTime`: [number] (default: 100) value in milliseconds, a volume change doesn't jump from the old value to the new one, it fades over this time
 * `crossOrigin`: [string] (default: 'anonymous') the [crossorigin](https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/crossorigin) setting for sounds on another domain: `'anonymous'` (no cookies) or `'use-credentials'` (sends cookies), it applies to the audio element, to `XMLHttpRequest` (`withCredentials`) and to fetch (`credentials`), the server of the sounds needs to answer with the matching CORS headers
 * `onError`: [function] (optional) `(error: PlayerError) => void`, gets the [errors](#errors) that happen outside of a call you await, for example when the player plays the next song after the end of one, or plays again when the page becomes visible
@@ -766,7 +766,6 @@ if you are interested in helping out 😊 by working on one of the following TOD
 * cache songs for offline mode? indexeddb is probably not very big (save directly to the filesystem?), check if it is doable, because saving a playlist of songs might exhaust the free space the browser has (depending on the playlist size), maybe using a service worker to make such an operation in the background?
 * Keep an eye on this ticket, if tracking errors via reporting API gets implemented some day it would be nice to use that new feature
 * use web workers, especially for the decoding of the ArrayBuffer into an AudioBuffer, to not block the main thread while decoding?
-* add saucelabs (or similar) browser testing (and their badge [browser compatibility table badge](https://saucelabs.com/blog/new-open-sauce-ui-and-refreshed-build-status-badges) in readme) to add a test suite for all player features
 * create a react example (vite server?)
 * create a vue.js example
 * create an example using the (browser) fileReader, something like:

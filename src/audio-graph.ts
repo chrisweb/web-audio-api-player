@@ -35,6 +35,8 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
 
     let context: AudioContext | null = options.audioContext ?? null
     let masterGain: GainNode | null = null
+    // after dispose() the closed context stays: a call still in flight gets it, no new one
+    let disposed = false
     let gain = options.gain
     // a suspend() that hasn't finished: the state still says running (Firefox)
     let suspending: Promise<void> | null = null
@@ -49,6 +51,9 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
     }
 
     const contextNow = (): AudioContext => {
+        if (disposed && context !== null) {
+            return context
+        }
         if (context === null || context.state === 'closed') {
             context = environment.createAudioContext()
             masterGain = null
@@ -145,6 +150,7 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
             }
         }),
         dispose: async () => {
+            disposed = true
             notifyRunning()
             if (masterGain !== null) {
                 masterGain.disconnect()
@@ -153,7 +159,6 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
             if (context !== null && context !== options.audioContext && context.state !== 'closed') {
                 await context.close()
             }
-            context = null
         },
     }
 }
@@ -179,10 +184,15 @@ export function createChannelGraph(graph: AudioGraph, options: { gain: number, v
     let channelGain: GainNode | null = null
     let gain = options.gain
     const outputs = new Map<object, GainNode>()
+    let disposed = false
 
-    const getChannelGain = async (): Promise<GainNode> => {
+    const getChannelGain = async (): Promise<GainNode | null> => {
         const context = await graph.getContext()
         const masterGain = await graph.getMasterGain()
+        // a call still in flight after dispose(): nothing gets connected
+        if (disposed) {
+            return null
+        }
         // (another call may have created it while this one awaited)
         if (channelGain === null) {
             channelGain = context.createGain()
@@ -197,6 +207,10 @@ export function createChannelGraph(graph: AudioGraph, options: { gain: number, v
         resume: graph.resume,
         getSoundOutput: async (sound) => {
             const node = await getChannelGain()
+            if (node === null) {
+                // a node that goes nowhere, for a call that came in before dispose()
+                return (await graph.getContext()).createGain()
+            }
             let output = outputs.get(sound)
             if (output === undefined) {
                 output = node.context.createGain()
@@ -216,6 +230,7 @@ export function createChannelGraph(graph: AudioGraph, options: { gain: number, v
             }
         },
         dispose: () => {
+            disposed = true
             for (const output of outputs.values()) {
                 output.disconnect()
             }

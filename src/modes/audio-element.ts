@@ -10,6 +10,8 @@ import type { PlaybackMode } from './types.ts'
 export interface AudioElementModeOptions {
     addAudioElementsToDom: boolean
     crossOrigin: CrossOrigin
+    // the id of the first element, null: none
+    elementId: string | null
 }
 
 // two elements: a crossfade plays one sound in each
@@ -62,8 +64,8 @@ export function createAudioElementMode(graph: ChannelGraph, environment: Pick<En
             element.preload = 'auto'
             // has to be set before the source, else Chrome passes silence to the audio graph (CORS)
             element.crossOrigin = options.crossOrigin
-            if (slot === slots[0]) {
-                element.id = 'web-audio-api-player'
+            if (slot === slots[0] && options.elementId !== null) {
+                element.id = options.elementId
             }
             if (options.addAudioElementsToDom) {
                 environment.document.body.appendChild(element)
@@ -217,20 +219,24 @@ export function createAudioElementMode(graph: ChannelGraph, environment: Pick<En
             audioElement.load()
         }),
         start: async (sound, position, onEnded) => {
-            // (the player loads a sound before it starts it)
-            const slot = slotOf(sound) as Slot
+            const slot = slotOf(sound)
+            // the player loads a sound before it starts it: one without a slot was released
+            if (slot === undefined) {
+                return false
+            }
             slot.generation += 1
             const startGeneration = slot.generation
             uses += 1
             slot.lastUsed = uses
             const context = await graph.getContext()
             const output = await graph.getSoundOutput(sound)
+            // a pause, a stop, another start or dispose() came in meanwhile (no new element then)
+            if (slot.generation !== startGeneration) {
+                return false
+            }
             const audioElement = elementOf(slot)
             if (slot.sourceNode === null) {
                 slot.sourceNode = context.createMediaElementSource(audioElement)
-            }
-            if (slot.generation !== startGeneration) {
-                return false
             }
             let gain = gains.get(sound)
             if (gain === undefined) {

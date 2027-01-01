@@ -356,3 +356,33 @@ test('whenRunning() resolves at once for a running context, else once a resume()
     await afterDispose
     await browser.restore()
 })
+
+test('after dispose() the graph creates no other context: a call still in flight gets the closed one', async () => {
+    const browser = installBrowser()
+    let created = 0
+    const own = browserEnvironment(browser.globals)
+    const graph = createAudioGraph({ ...own, createAudioContext: () => { created += 1; return own.createAudioContext() } }, options)
+    const context = await graph.getContext()
+    await graph.dispose()
+    assert.equal(await graph.getContext(), context)
+    assert.equal(context.state, 'closed')
+    assert.equal(created, 1)
+    await browser.restore()
+})
+
+test('a sound output still being made when its channel graph gets disposed connects nothing', async () => {
+    const browser = installBrowser()
+    const context = new MockAudioContext() as unknown as AudioContext
+    const gains = watchGains(context)
+    const graph = createAudioGraph(browserEnvironment(browser.globals), { ...options, audioContext: context })
+    const master = await graph.getMasterGain()
+    const channel = createChannelGraph(graph, { gain: 1, volumeTransitionTime: 100 })
+    const pending = channel.getSoundOutput({})
+    channel.dispose()
+    const output = await pending
+    const entryOf = (node: GainNode) => gains.find((entry) => entry.node === node)
+    assert.deepEqual(entryOf(output)?.connectedTo, [])
+    assert.deepEqual(gains.filter((entry) => entry.connectedTo.includes(master)), [])
+    await graph.dispose()
+    await browser.restore()
+})

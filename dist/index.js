@@ -129,6 +129,8 @@ function createAudioGraph(environment, options) {
     var _a;
     let context = (_a = options.audioContext) !== null && _a !== void 0 ? _a : null;
     let masterGain = null;
+    // after dispose() the closed context stays: a call still in flight gets it, no new one
+    let disposed = false;
     let gain = options.gain;
     // a suspend() that hasn't finished: the state still says running (Firefox)
     let suspending = null;
@@ -141,6 +143,9 @@ function createAudioGraph(environment, options) {
         }
     };
     const contextNow = () => {
+        if (disposed && context !== null) {
+            return context;
+        }
         if (context === null || context.state === 'closed') {
             context = environment.createAudioContext();
             masterGain = null;
@@ -235,6 +240,7 @@ function createAudioGraph(environment, options) {
             }
         }),
         dispose: async () => {
+            disposed = true;
             notifyRunning();
             if (masterGain !== null) {
                 masterGain.disconnect();
@@ -243,7 +249,6 @@ function createAudioGraph(environment, options) {
             if (context !== null && context !== options.audioContext && context.state !== 'closed') {
                 await context.close();
             }
-            context = null;
         },
     };
 }
@@ -251,9 +256,14 @@ function createChannelGraph(graph, options) {
     let channelGain = null;
     let gain = options.gain;
     const outputs = new Map();
+    let disposed = false;
     const getChannelGain = async () => {
         const context = await graph.getContext();
         const masterGain = await graph.getMasterGain();
+        // a call still in flight after dispose(): nothing gets connected
+        if (disposed) {
+            return null;
+        }
         // (another call may have created it while this one awaited)
         if (channelGain === null) {
             channelGain = context.createGain();
@@ -267,6 +277,10 @@ function createChannelGraph(graph, options) {
         resume: graph.resume,
         getSoundOutput: async (sound) => {
             const node = await getChannelGain();
+            if (node === null) {
+                // a node that goes nowhere, for a call that came in before dispose()
+                return (await graph.getContext()).createGain();
+            }
             let output = outputs.get(sound);
             if (output === undefined) {
                 output = node.context.createGain();
@@ -287,6 +301,7 @@ function createChannelGraph(graph, options) {
             }
         },
         dispose: () => {
+            disposed = true;
             for (const output of outputs.values()) {
                 output.disconnect();
             }
@@ -916,9 +931,11 @@ function createQueueChannel(context, settings, createMode) {
     const fadeOut = (record, duration) => {
         leaving.get(record).started = true;
         // (it may be the current one again by the time its output exists)
-        fadeOf(record).then((fade) => leaving.has(record) && fade.to(0, duration)).then((reached) => {
+        fadeOf(record).then((fade) => leaving.has(record) && fade.to(0, duration)).then(async (reached) => {
             if (reached && leaving.has(record)) {
                 haltRecord(record);
+                // the last sound that played (a stop() faded it out while the new one loaded)
+                await context.freezeWhenIdle();
             }
         }).catch(reportError);
     };
@@ -1179,16 +1196,26 @@ function createQueueChannel(context, settings, createMode) {
         }
         return view;
     }
+    // the sound that pause({ fade }) or stop({ fade }) fades out: the page getting hidden leaves it
+    let silencing = null;
     // fades the current sound out, false when a newer action took over meanwhile
     const fadeToSilence = async (record, fade) => {
         operation += 1;
         const generation = operation;
-        const recordFade = await fadeOf(record);
-        if (generation !== operation) {
-            return false;
+        silencing = record;
+        try {
+            const recordFade = await fadeOf(record);
+            if (generation !== operation) {
+                return false;
+            }
+            const reached = await recordFade.to(0, fade);
+            return reached && generation === operation;
         }
-        const reached = await recordFade.to(0, fade);
-        return reached && generation === operation;
+        finally {
+            if (generation === operation) {
+                silencing = null;
+            }
+        }
     };
     const isSounding = (record) => record.state === SOUND_STATE_PLAYING || record.state === SOUND_STATE_SEEKING;
     async function pause(fadeOptions = {}) {
@@ -1234,18 +1261,22 @@ function createQueueChannel(context, settings, createMode) {
         if (record === null) {
             return null;
         }
-        if (fade > 0 && isSounding(record)) {
-            // the sounds that fade out already go within the same time
+        const sounding = isSounding(record);
+        if (fade > 0) {
+            // the sounds that leave go within the same time, also while the new one still loads
             for (const leavingRecord of leaving.keys()) {
                 fadeOut(leavingRecord, fade);
             }
-            if (!await fadeToSilence(record, fade)) {
+            if (sounding && !await fadeToSilence(record, fade)) {
                 return viewOf(record);
             }
         }
         operation += 1;
         stopRecord(record);
-        haltLeaving();
+        // (without a fade, or once the current sound faded out: the sounds that leave too)
+        if (fade === 0 || sounding) {
+            haltLeaving();
+        }
         await context.freezeWhenIdle();
         return viewOf(record);
     }
@@ -1302,6 +1333,10 @@ function createQueueChannel(context, settings, createMode) {
             operation += 1;
             stopRecord(previous);
         }
+        else if (previous !== null && keep === null) {
+            // the current sound left the queue: a play() of it that is still pending doesn't start
+            operation += 1;
+        }
         for (const record of removed) {
             haltRecord(record);
             mode.release(record);
@@ -1332,7 +1367,13 @@ function createQueueChannel(context, settings, createMode) {
                 // the current sound goes: the ones it was going to replace go too
                 haltLeaving();
             }
-            stopRecord(evicted);
+            // a sound that leaves goes without callbacks, like at the end of its fade
+            if (leaving.has(evicted)) {
+                haltRecord(evicted);
+            }
+            else {
+                stopRecord(evicted);
+            }
         }
         try {
             await loadIfNeeded(record);
@@ -1465,9 +1506,10 @@ function createQueueChannel(context, settings, createMode) {
         usesWebAudio: !isAudioMode,
         isPlaying,
         hide: () => {
-            var _a;
             haltLeaving();
-            pausedByVisibility = ((_a = currentRecord()) === null || _a === void 0 ? void 0 : _a.state) === SOUND_STATE_PLAYING;
+            const current = currentRecord();
+            // (pause({ fade }) or stop({ fade }) of the app is on its way)
+            pausedByVisibility = (current === null || current === void 0 ? void 0 : current.state) === SOUND_STATE_PLAYING && current !== silencing;
             if (pausedByVisibility) {
                 pause().catch(reportError);
             }
@@ -1569,44 +1611,47 @@ function createSoundsChannel(context, settings, load) {
     const allPlays = () => sounds.reduce((plays, entry) => plays.concat(entry.plays), []);
     const isPlaying = () => allPlays().some((play) => play.state === 'playing' || play.state === 'pending');
     // ---- loading
+    const decodeEntry = async (entry, signal) => {
+        let data = entry.arrayBuffer;
+        if (data === null) {
+            const chosen = chooseSource(entry.sources, settings.soundsBaseUrl, environment.canPlayType, entry.id);
+            try {
+                data = await load(chosen.url, signal, () => { });
+            }
+            catch (error) {
+                throw withSoundId(error, entry.id);
+            }
+        }
+        const audioContext = await graph.getContext();
+        let audioBuffer;
+        try {
+            // decoding detaches the array buffer, decode a copy to keep it
+            audioBuffer = await decode(audioContext, data.slice(0));
+        }
+        catch (error) {
+            throw new PlayerError('decode_failed', `sound "${String(entry.id)}" could not be decoded`, { soundId: entry.id, cause: error });
+        }
+        // removeSound() or the end of the channel came in meanwhile
+        throwIfAborted(signal);
+        entry.audioBuffer = audioBuffer;
+        entry.arrayBuffer = null;
+    };
+    // one load per sound at a time; a failed one doesn't stay: the next load tries again
     const loadEntry = (entry) => {
-        var _a;
         if (entry.audioBuffer !== null) {
             return Promise.resolve();
         }
-        (_a = entry.loading) !== null && _a !== void 0 ? _a : (entry.loading = (async () => {
+        if (entry.loading === null) {
             const controller = new AbortController();
             entry.controller = controller;
-            try {
-                let data = entry.arrayBuffer;
-                if (data === null) {
-                    const chosen = chooseSource(entry.sources, settings.soundsBaseUrl, environment.canPlayType, entry.id);
-                    try {
-                        data = await load(chosen.url, controller.signal, () => { });
-                    }
-                    catch (error) {
-                        throw withSoundId(error, entry.id);
-                    }
+            const loading = decodeEntry(entry, controller.signal).finally(() => {
+                if (entry.loading === loading) {
+                    entry.loading = null;
+                    entry.controller = null;
                 }
-                const audioContext = await graph.getContext();
-                let audioBuffer;
-                try {
-                    // decoding detaches the array buffer, decode a copy to keep it
-                    audioBuffer = await decode(audioContext, data.slice(0));
-                }
-                catch (error) {
-                    throw new PlayerError('decode_failed', `sound "${String(entry.id)}" could not be decoded`, { soundId: entry.id, cause: error });
-                }
-                // removeSound() or the end of the channel came in meanwhile
-                throwIfAborted(controller.signal);
-                entry.audioBuffer = audioBuffer;
-                entry.arrayBuffer = null;
-            }
-            finally {
-                entry.loading = null;
-                entry.controller = null;
-            }
-        })());
+            });
+            entry.loading = loading;
+        }
         return entry.loading;
     };
     // ---- plays
@@ -2031,8 +2076,8 @@ function createAudioElementMode(graph, environment, options) {
             element.preload = 'auto';
             // has to be set before the source, else Chrome passes silence to the audio graph (CORS)
             element.crossOrigin = options.crossOrigin;
-            if (slot === slots[0]) {
-                element.id = 'web-audio-api-player';
+            if (slot === slots[0] && options.elementId !== null) {
+                element.id = options.elementId;
             }
             if (options.addAudioElementsToDom) {
                 environment.document.body.appendChild(element);
@@ -2180,20 +2225,24 @@ function createAudioElementMode(graph, environment, options) {
             audioElement.load();
         }),
         start: async (sound, position, onEnded) => {
-            // (the player loads a sound before it starts it)
             const slot = slotOf(sound);
+            // the player loads a sound before it starts it: one without a slot was released
+            if (slot === undefined) {
+                return false;
+            }
             slot.generation += 1;
             const startGeneration = slot.generation;
             uses += 1;
             slot.lastUsed = uses;
             const context = await graph.getContext();
             const output = await graph.getSoundOutput(sound);
+            // a pause, a stop, another start or dispose() came in meanwhile (no new element then)
+            if (slot.generation !== startGeneration) {
+                return false;
+            }
             const audioElement = elementOf(slot);
             if (slot.sourceNode === null) {
                 slot.sourceNode = context.createMediaElementSource(audioElement);
-            }
-            if (slot.generation !== startGeneration) {
-                return false;
             }
             let gain = gains.get(sound);
             if (gain === undefined) {
@@ -2720,7 +2769,12 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
     const addChannel = (channelOptions) => {
         var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k;
         const loadPlayerMode = (_a = channelOptions.loadPlayerMode) !== null && _a !== void 0 ? _a : PLAYER_MODE_AUDIO;
-        const channelMode = modeFor(environment, loadPlayerMode, { addAudioElementsToDom: (_b = channelOptions.addAudioElementsToDom) !== null && _b !== void 0 ? _b : false, crossOrigin: (_c = channelOptions.crossOrigin) !== null && _c !== void 0 ? _c : options.crossOrigin });
+        const channelMode = modeFor(environment, loadPlayerMode, {
+                addAudioElementsToDom: (_b = channelOptions.addAudioElementsToDom) !== null && _b !== void 0 ? _b : false,
+                crossOrigin: (_c = channelOptions.crossOrigin) !== null && _c !== void 0 ? _c : options.crossOrigin,
+                // one element in the page has it (5.x had one element)
+                elementId: channelOptions.name === DEFAULT_CHANNEL ? 'web-audio-api-player' : null,
+            });
         const channel = createQueueChannel(context, {
             name: channelOptions.name,
             loadPlayerMode,
@@ -2812,6 +2866,8 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
     async function stopAll(fadeOptions) {
         ensureConnected();
         await Promise.all(channels.map((channel) => channel.stop(fadeOptions)));
+        // (each channel asked while the others still played)
+        await context.freezeWhenIdle();
     }
     // ---- the master volume
     const emitVolumeChange = () => {

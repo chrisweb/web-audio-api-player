@@ -196,9 +196,11 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
     const fadeOut = (record: SoundRecord, duration: number): void => {
         (leaving.get(record) as { started: boolean }).started = true
         // (it may be the current one again by the time its output exists)
-        fadeOf(record).then((fade) => leaving.has(record) && fade.to(0, duration)).then((reached) => {
+        fadeOf(record).then((fade) => leaving.has(record) && fade.to(0, duration)).then(async (reached) => {
             if (reached && leaving.has(record)) {
                 haltRecord(record)
+                // the last sound that played (a stop() faded it out while the new one loaded)
+                await context.freezeWhenIdle()
             }
         }).catch(reportError)
     }
@@ -461,16 +463,26 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
         return view
     }
 
+    // the sound that pause({ fade }) or stop({ fade }) fades out: the page getting hidden leaves it
+    let silencing: SoundRecord | null = null
+
     // fades the current sound out, false when a newer action took over meanwhile
     const fadeToSilence = async (record: SoundRecord, fade: number): Promise<boolean> => {
         operation += 1
         const generation = operation
-        const recordFade = await fadeOf(record)
-        if (generation !== operation) {
-            return false
+        silencing = record
+        try {
+            const recordFade = await fadeOf(record)
+            if (generation !== operation) {
+                return false
+            }
+            const reached = await recordFade.to(0, fade)
+            return reached && generation === operation
+        } finally {
+            if (generation === operation) {
+                silencing = null
+            }
         }
-        const reached = await recordFade.to(0, fade)
-        return reached && generation === operation
     }
 
     const isSounding = (record: SoundRecord): boolean => record.state === SOUND_STATE_PLAYING || record.state === SOUND_STATE_SEEKING
@@ -515,18 +527,22 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
         if (record === null) {
             return null
         }
-        if (fade > 0 && isSounding(record)) {
-            // the sounds that fade out already go within the same time
+        const sounding = isSounding(record)
+        if (fade > 0) {
+            // the sounds that leave go within the same time, also while the new one still loads
             for (const leavingRecord of leaving.keys()) {
                 fadeOut(leavingRecord, fade)
             }
-            if (!await fadeToSilence(record, fade)) {
+            if (sounding && !await fadeToSilence(record, fade)) {
                 return viewOf(record)
             }
         }
         operation += 1
         stopRecord(record)
-        haltLeaving()
+        // (without a fade, or once the current sound faded out: the sounds that leave too)
+        if (fade === 0 || sounding) {
+            haltLeaving()
+        }
         await context.freezeWhenIdle()
         return viewOf(record)
     }
@@ -585,6 +601,9 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
         if (settings.stopOnReset && previous !== null) {
             operation += 1
             stopRecord(previous)
+        } else if (previous !== null && keep === null) {
+            // the current sound left the queue: a play() of it that is still pending doesn't start
+            operation += 1
         }
         for (const record of removed) {
             haltRecord(record)
@@ -616,7 +635,12 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
                 // the current sound goes: the ones it was going to replace go too
                 haltLeaving()
             }
-            stopRecord(evicted)
+            // a sound that leaves goes without callbacks, like at the end of its fade
+            if (leaving.has(evicted)) {
+                haltRecord(evicted)
+            } else {
+                stopRecord(evicted)
+            }
         }
         try {
             await loadIfNeeded(record)
@@ -752,7 +776,9 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
         isPlaying,
         hide: () => {
             haltLeaving()
-            pausedByVisibility = currentRecord()?.state === SOUND_STATE_PLAYING
+            const current = currentRecord()
+            // (pause({ fade }) or stop({ fade }) of the app is on its way)
+            pausedByVisibility = current?.state === SOUND_STATE_PLAYING && current !== silencing
             if (pausedByVisibility) {
                 pause().catch(reportError)
             }

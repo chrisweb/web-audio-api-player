@@ -118,6 +118,34 @@ for (const browserName of browserNames()) {
                 })
             }
 
+            for (const mode of [AUDIO, AJAX, FETCH]) {
+                test(`the old sound plays on while the new sound of a crossfade still loads [${mode}]`, async () => {
+                    const { result: r, errors } = await runInPlayerPage(browser, build, async ([mode, watch]) => {
+                        new Function(`(${watch})()`)()
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
+                        const a = p.addSoundToQueue({ soundAttributes: { id: 'a', source: { url: wavUrl(6), codec: 'wav' } } })
+                        // long enough to take a moment to load and decode
+                        const b = p.addSoundToQueue({ soundAttributes: { id: 'b', source: { url: wavUrl(40), codec: 'wav' } } })
+                        await p.play()
+                        await waitPlaying(a)
+                        const sounding = () => window.__running.size + [a, b].filter((sound) => sound.audioElement !== null && !sound.audioElement.paused).length
+                        const playing = p.play({ whichSound: 'b', fade: 1000 })
+                        await sleep(0)
+                        const loading = { a: a.state, b: b.state, sounding: sounding() }
+                        await playing
+                        await sleep(1300)
+                        const after = { a: a.state, b: b.state, sounding: sounding() }
+                        await p.disconnect()
+                        return { loading, after }
+                    }, [mode, watchAudio.toString()])
+                    assert.equal(r.loading.a, PLAYING)
+                    assert.ok(r.loading.sounding >= 1, `sounding ${r.loading.sounding}`)
+                    assert.deepEqual(r.after, { a: STOPPED, b: PLAYING, sounding: 1 })
+                    assert.deepEqual(errors, [])
+                })
+            }
+
             test(`audio mode: loadSound() of another sound while one plays lets it play on, the other one plays right away then [${AUDIO}]`, async () => {
                 const { result: r, errors } = await runInPlayerPage(browser, build, async () => {
                     const { createPlayer } = await import('/player.js')
