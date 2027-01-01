@@ -84,3 +84,43 @@ test('loadSound() that takes the element of a sound that fades out halts it with
     assert.deepEqual(stopped, [])
     await t.restore()
 })
+
+test('a plain playlist plays in one audio element, like before: the next song takes the element of the one that ended', async () => {
+    const t = createAudioModePlayer()
+    const a = t.add('a')
+    const b = t.add('b')
+    await t.player.play()
+    const element = a.audioElement as HTMLAudioElement
+    // the end of a: b comes next on its own
+    element.onended?.({} as Event)
+    await sleep(20)
+    assert.equal(b.state, PLAYING)
+    assert.equal(b.audioElement, element)
+    await t.restore()
+})
+
+test('without a fade or a preload the first play() sets no data: URL (a Content-Security-Policy with media-src \'self\' stays quiet)', async () => {
+    const t = createAudioModePlayer()
+    t.add('a')
+    t.add('b')
+    await t.player.play()
+    await t.player.next()
+    assert.deepEqual(t.sources.filter((source) => source.startsWith('data:')), [])
+    await t.restore()
+})
+
+test('with a crossfade the second element gets warmed in the user interaction: the fade option, or a play() with a fade', async () => {
+    const withOption = createAudioModePlayer({ fade: 500 })
+    withOption.add('a')
+    await withOption.player.play()
+    assert.equal(withOption.sources.filter((source) => source.startsWith('data:')).length, 1)
+    await withOption.restore()
+    const withPlay = createAudioModePlayer()
+    withPlay.add('a')
+    withPlay.add('b')
+    await withPlay.player.play()
+    assert.deepEqual(withPlay.sources.filter((source) => source.startsWith('data:')), [])
+    await withPlay.player.play({ whichSound: 'b', fade: 300 })
+    assert.equal(withPlay.sources.filter((source) => source.startsWith('data:')).length, 1)
+    await withPlay.restore()
+})

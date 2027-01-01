@@ -146,6 +146,26 @@ for (const browserName of browserNames()) {
                 })
             }
 
+            test(`audio mode: a Content-Security-Policy without data: (media-src 'self' blob:) stays quiet while a playlist plays and moves on [${AUDIO}]`, async () => {
+                const { result: r, errors } = await runInPlayerPage(browser, build, async () => {
+                    const { createPlayer } = await import('/player.js')
+                    const p = createPlayer({ persistVolume: false })
+                    const a = p.addSoundToQueue({ soundAttributes: { id: 'a', source: { url: wavUrl(3), codec: 'wav' } } })
+                    const b = p.addSoundToQueue({ soundAttributes: { id: 'b', source: { url: wavUrl(3), codec: 'wav' } } })
+                    await p.play()
+                    await waitPlaying(a)
+                    await p.next()
+                    await waitPlaying(b)
+                    await sleep(200)
+                    const result = { states: [a.state, b.state], oneElement: a.audioElement === null || a.audioElement === b.audioElement }
+                    await p.disconnect()
+                    return result
+                }, undefined, { csp: "media-src 'self' blob:" })
+                assert.deepEqual(r.states, [STOPPED, PLAYING])
+                assert.equal(r.oneElement, true)
+                assert.deepEqual(errors, [])
+            })
+
             test(`audio mode: loadSound() of another sound while one plays lets it play on, the other one plays right away then [${AUDIO}]`, async () => {
                 const { result: r, errors } = await runInPlayerPage(browser, build, async () => {
                     const { createPlayer } = await import('/player.js')

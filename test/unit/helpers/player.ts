@@ -41,6 +41,8 @@ export interface FakeModeControl {
     output(id: SoundId): Promise<GainNode | undefined>
     // how often the player unlocked the mode
     unlocks: number
+    // for each unlock: whether the second audio element got asked for too
+    unlockedBoth: boolean[]
 }
 
 // graph: like the real modes, start() connects to the master gain (creates it on first use)
@@ -62,6 +64,7 @@ export function createFakeMode(graph: () => ChannelGraph | null = () => null): {
         lazySeek: false,
         preloads: true,
         unlocks: 0,
+        unlockedBoth: [],
         output: async (id) => {
             const record = records.get(id)
             return record === undefined ? undefined : graph()?.getSoundOutput(record)
@@ -164,7 +167,10 @@ export function createFakeMode(graph: () => ChannelGraph | null = () => null): {
         getPosition: (sound) => positions.get(sound.id) ?? sound.position,
         applySettings: (sound) => { control.calls.push(`settings ${String(sound.id)}`) },
         // (counted apart: every play() unlocks too)
-        unlock: () => { control.unlocks += 1 },
+        unlock: (both) => {
+            control.unlocks += 1
+            control.unlockedBoth.push(both === true)
+        },
         dispose: () => { control.calls.push('dispose') },
     }
     return { mode, control }

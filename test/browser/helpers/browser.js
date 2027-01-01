@@ -150,8 +150,9 @@ export function wavFile(seconds, sampleRate = 22050) {
 // the result of a page script started by runOnPageLoad()
 const RESULT_PREFIX = 'page script result: '
 
-// onLoad: { pageFunction, arg } runs as a script of the page itself (see runOnPageLoad())
-export async function openPlayerPage(browser, build, onLoad = null) {
+// onLoad: { pageFunction, arg } runs as a script of the page itself (see runOnPageLoad());
+// pageOptions.csp: the Content-Security-Policy of the page
+export async function openPlayerPage(browser, build, onLoad = null, pageOptions = {}) {
     const context = await browser.newContext()
     openContexts.push(context)
     const page = await context.newPage()
@@ -194,7 +195,8 @@ export async function openPlayerPage(browser, build, onLoad = null) {
         if (url.pathname.startsWith('/404/')) {
             return route.fulfill({ status: 404, body: 'not found', contentType: 'text/plain' })
         }
-        return route.fulfill({ body: `<!doctype html><html><head><link rel="icon" href="data:,"></head><body>${pageScript}</body></html>`, contentType: 'text/html' })
+        const headers = pageOptions.csp === undefined ? {} : { 'content-security-policy': pageOptions.csp }
+        return route.fulfill({ body: `<!doctype html><html><head><link rel="icon" href="data:,"></head><body>${pageScript}</body></html>`, contentType: 'text/html', headers })
     })
     await page.goto(`${ORIGIN}/`)
 
@@ -212,8 +214,8 @@ export async function openPlayerPage(browser, build, onLoad = null) {
 
 // opens a player page and runs pageFunction(arg) in it, returns its result
 // together with everything openPlayerPage returns
-export async function runInPlayerPage(browser, build, pageFunction, arg) {
-    const opened = await openPlayerPage(browser, build)
+export async function runInPlayerPage(browser, build, pageFunction, arg, pageOptions = {}) {
+    const opened = await openPlayerPage(browser, build, null, pageOptions)
     const result = await evaluateInPage(opened.page, pageFunction, arg)
     return { ...opened, result }
 }

@@ -18,6 +18,8 @@ export function createAudioModePlayer(options: PlayerOptions = {}) {
     const browser = installBrowser()
     const own = browserEnvironment(browser.globals)
     const elements: HTMLAudioElement[] = []
+    // every source an element got (a data: URL needs media-src data: in a Content-Security-Policy)
+    const sources: string[] = []
     const environment = {
         ...own,
         isAudioAllowed: () => true,
@@ -33,6 +35,14 @@ export function createAudioModePlayer(options: PlayerOptions = {}) {
             let paused = true
             let currentTime = 0
             Object.defineProperty(element, 'paused', { get: () => paused })
+            const srcProperty = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Object.getPrototypeOf(element)), 'src') ?? Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'src')
+            Object.defineProperty(element, 'src', {
+                get: () => srcProperty?.get?.call(element) as string,
+                set: (value: string) => {
+                    sources.push(value)
+                    srcProperty?.set?.call(element, value)
+                },
+            })
             Object.defineProperty(element, 'duration', { get: () => 10 })
             Object.defineProperty(element, 'currentTime', { get: () => currentTime, set: (value: number) => { currentTime = value } })
             element.play = () => {
@@ -61,6 +71,7 @@ export function createAudioModePlayer(options: PlayerOptions = {}) {
         player,
         add,
         elements,
+        sources,
         restore: async () => {
             if (!open.delete(testPlayer)) {
                 return

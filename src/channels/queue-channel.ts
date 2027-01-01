@@ -90,6 +90,9 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
     // the sounds a crossfade switched away from: they play on until the new sound starts, then
     // fade out (in duration ms) and get halted
     const leaving = new Map<SoundRecord, { duration: number, started: boolean }>()
+    // the channel can need a second audio element (audio mode): a fade, or a sound loaded while
+    // another one is the current one; the unlock warms it only then
+    let secondElement = settings.fade > 0
 
     // ---- helpers
 
@@ -354,6 +357,9 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
         }
         const record = resolved.item
         const view = viewOf(record)
+        if (fade > 0) {
+            secondElement = true
+        }
         // the audio elements of every channel (iOS), during the user interaction that called play()
         context.unlockChannels()
         // starts the audio context while the user interaction that called play() is still in
@@ -625,6 +631,9 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
         const record = findRecord(sound)
         // (a sound of the queue: the queue has a current sound)
         const current = currentRecord() as SoundRecord
+        if (record !== current) {
+            secondElement = true
+        }
         // the current sound and the ones that leave but play on until it starts stay
         const keep = [...leaving].filter(([, entry]) => !entry.started).map(([item]) => item)
         const evicted = mode.isLoaded(record) ? null : mode.evicts(record, [current, ...keep])
@@ -750,6 +759,9 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
         setFade: (fade) => {
             ensureConnected()
             settings.fade = assertFade(fade)
+            if (fade > 0) {
+                secondElement = true
+            }
         },
         getFade: () => settings.fade,
         setVolume: async (newVolume) => {
@@ -790,7 +802,7 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
             }
         },
         unlock: () => {
-            mode.unlock?.()
+            mode.unlock?.(secondElement)
         },
         stop: async (fadeOptions) => {
             await channel.stop(fadeOptions)

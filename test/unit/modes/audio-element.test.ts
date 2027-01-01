@@ -266,10 +266,10 @@ test('seek, applySettings and stop of sounds that are or are not on the element'
 
 test('the element goes into the document when asked, unlock creates it, dispose removes it', async () => {
     const t = await setup({ addAudioElementsToDom: true })
-    t.mode.unlock?.()
+    t.mode.unlock?.(false)
     const element = t.element
     assert.equal(element.parentNode, t.browser.window.document.body as unknown as Node)
-    t.mode.unlock?.()
+    t.mode.unlock?.(false)
     assert.equal(t.element, element)
     const sound = await loaded(t, 'a')
     await t.mode.start(sound, 0, () => {})
@@ -338,22 +338,38 @@ test('release() stops a sound, disconnects and forgets its gain node, and the el
     await t.restore()
 })
 
-test('unlock() creates both elements and warms them in the same instant (iOS): a play() and a pause() each, once', async () => {
+test('unlock(false) creates the first element only, unlock(true) also warms the second one in the same instant (iOS): a play() and a pause(), once', async () => {
     const t = await setup()
     const calls: string[] = []
     t.setPlay(() => {
         calls.push('play')
         return Promise.resolve()
     })
-    t.mode.unlock?.()
+    t.mode.unlock?.(false)
+    assert.equal(t.elements.length, 1)
+    // the first element gets no data: URL: its first load unlocks it (a Content-Security-Policy stays quiet)
+    assert.equal(t.elements[0]?.src, '')
+    assert.deepEqual(calls, [])
+    t.mode.unlock?.(true)
     assert.equal(t.elements.length, 2)
-    for (const element of t.elements) {
-        assert.ok(element.src.startsWith('data:audio/wav;base64,'))
-        assert.equal(element.paused, true)
-    }
-    assert.deepEqual(calls, ['play', 'play'])
-    t.mode.unlock?.()
-    assert.deepEqual(calls, ['play', 'play'])
+    assert.ok(t.elements[1]?.src.startsWith('data:audio/wav;base64,'))
+    assert.equal(t.elements[1]?.paused, true)
+    assert.deepEqual(calls, ['play'])
+    t.mode.unlock?.(true)
+    assert.deepEqual(calls, ['play'])
+    await t.restore()
+})
+
+test('the second element warms with its own sound when it holds one (a preload), no data: URL', async () => {
+    const t = await setup()
+    const a = await loaded(t, 'a')
+    await t.mode.start(a, 0, () => {})
+    const b = t.sound('b')
+    const loading = t.mode.load(b, signal(), () => {})
+    t.fire('canplaythrough')
+    await loading
+    t.mode.unlock?.(true)
+    assert.equal(b.audioElement?.src.startsWith('data:'), false)
     await t.restore()
 })
 
@@ -409,18 +425,18 @@ test('a warm-up the browser refuses (outside a user interaction) gets tried agai
         plays += 1
         return Promise.reject(domError('NotAllowedError'))
     })
-    t.mode.unlock?.()
+    t.mode.unlock?.(true)
     await new Promise((resolve) => { setTimeout(resolve, 0) })
-    assert.equal(plays, 2)
+    assert.equal(plays, 1)
     t.setPlay(() => {
         plays += 1
         return Promise.resolve()
     })
-    t.mode.unlock?.()
-    assert.equal(plays, 4)
+    t.mode.unlock?.(true)
+    assert.equal(plays, 2)
     // warmed: nothing more
-    t.mode.unlock?.()
-    assert.equal(plays, 4)
+    t.mode.unlock?.(true)
+    assert.equal(plays, 2)
     await t.restore()
 })
 
