@@ -17,6 +17,7 @@ import type {
     SOUND_STATE_PLAYING,
     SOUND_STATE_PAUSED,
     SOUND_STATE_SEEKING,
+    CHANNEL_KIND_QUEUE,
 } from './constants.ts'
 import type { PlayerError } from './errors.ts'
 
@@ -162,7 +163,8 @@ export interface SoundView {
     setGain(gain: number): void
 }
 
-export interface Player {
+// the queue and playback functions of the player and of every queue channel
+export interface QueueControls {
     // playback: resolve once the action has taken effect, reject with a PlayerError
     play(options?: PlayOptions): Promise<SoundView | null>
     pause(): Promise<SoundView | null>
@@ -180,15 +182,78 @@ export interface Player {
     resetQueue(): Promise<void>
     getQueue(): readonly SoundView[]
     getCurrentSound(): SoundView | null
-    // volume
+    setLoopQueue(loopQueue: boolean): void
+    getLoopQueue(): boolean
+}
+
+export type ChannelKind = typeof CHANNEL_KIND_QUEUE
+
+// what every channel has
+export interface ChannelBase {
+    readonly name: string
+    readonly kind: ChannelKind
+    // the channel's volume, 0 to 100 (under the player's master volume)
     setVolume(volume: number): Promise<number>
     getVolume(): number
     mute(): Promise<void>
     unMute(): Promise<void>
     isMuted(): boolean
+    // a sound of the channel plays
+    isPlaying(): boolean
+}
+
+// a queue and one sound at a time, like the player's own (the default channel)
+export interface QueueChannel extends QueueControls, ChannelBase {
+    readonly kind: typeof CHANNEL_KIND_QUEUE
+}
+
+export type Channel = QueueChannel
+
+export interface QueueChannelOptions {
+    // unique in the player, not DEFAULT_CHANNEL
+    name: string
+    // default PLAYER_MODE_AUDIO
+    loadPlayerMode?: PlayerMode
+    // 0 to 100, default 100 (not persisted)
+    volume?: number
+    // default false
+    loopQueue?: boolean
+    // default: the player's
+    soundsBaseUrl?: string
+    // ms between onPlaying calls, default 200
+    playingProgressIntervalTime?: number
+    // default true
+    playNextOnEnded?: boolean
+    // default true
+    stopOnReset?: boolean
+    // default: the player's
+    crossOrigin?: CrossOrigin
+    // default false
+    addAudioElementsToDom?: boolean
+    onVolumeChange?: OnVolumeChangeCallback
+    onCurrentSoundChange?: OnCurrentSoundChangeCallback
+    onQueueChange?: OnQueueChangeCallback
+}
+
+// the queue functions play the default channel
+export interface Player extends QueueControls {
+    // the master volume: every channel is under it
+    setVolume(volume: number): Promise<number>
+    getVolume(): number
+    mute(): Promise<void>
+    unMute(): Promise<void>
+    isMuted(): boolean
+    // channels
+    addQueueChannel(options: QueueChannelOptions): QueueChannel
+    // without a name: the default channel
+    getChannel(): QueueChannel
+    getChannel(name: string): Channel | null
+    getChannels(): readonly Channel[]
+    // stops its sounds and frees them, not the default channel
+    removeChannel(name: string): Promise<void>
+    // stops every channel
+    stopAll(): Promise<void>
     // options at runtime
-    setLoopQueue(loopQueue: boolean): void
-    getLoopQueue(): boolean
     setVisibilityWatch(visibilityWatch: boolean): void
     getVisibilityWatch(): boolean
     setVisibilityHiddenAction(action: VisibilityHiddenAction): void

@@ -20,10 +20,18 @@ export {
     SOUND_STATE_PLAYING,
     SOUND_STATE_PAUSED,
     SOUND_STATE_SEEKING,
+    DEFAULT_CHANNEL,
+    CHANNEL_KIND_QUEUE,
 } from './constants.ts'
 export type {
     Player,
     PlayerOptions,
+    QueueControls,
+    Channel,
+    ChannelBase,
+    ChannelKind,
+    QueueChannel,
+    QueueChannelOptions,
     PlayOptions,
     SoundsQueueOptions,
     SoundSource,

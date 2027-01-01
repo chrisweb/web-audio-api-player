@@ -1,4 +1,5 @@
 import {
+    DEFAULT_CHANNEL,
     PLAYER_MODE_AUDIO,
     PLAYER_MODE_FETCH,
     VISIBILITY_HIDDEN_ACTION_PAUSE,
@@ -21,8 +22,11 @@ import type { PlaybackMode } from './modes/types.ts'
 import type { ChannelContext } from './channels/types.ts'
 import type { QueueChannelInternal } from './channels/queue-channel.ts'
 import type {
+    Channel,
     Player,
     PlayerOptions,
+    QueueChannel,
+    QueueChannelOptions,
     VisibilityHiddenAction,
     CrossOrigin,
     PlayerMode,
@@ -116,12 +120,16 @@ function modeFor(environment: Environment, loadPlayerMode: PlayerMode, settings:
         : createBufferMode(graph, loadPlayerMode === PLAYER_MODE_FETCH ? createFetchLoader(environment, settings.crossOrigin) : createXhrLoader(environment, settings.crossOrigin))
 }
 
-// createPlayer with another browser (tests) and, for tests, another player mode
-export function createPlayerWithEnvironment(userOptions: PlayerOptions, environment: Environment, createMode?: (graph: ChannelGraph) => PlaybackMode): Player {
+// what a channel's player mode is for (tests create their own modes)
+export interface ModeRequest {
+    name: string
+    loadPlayerMode: PlayerMode
+}
+
+// createPlayer with another browser (tests) and, for tests, other player modes
+export function createPlayerWithEnvironment(userOptions: PlayerOptions, environment: Environment, createMode?: (graph: ChannelGraph, channel: ModeRequest) => PlaybackMode): Player {
 
     const options = playerOptionsOf(userOptions)
-    const isAudioMode = options.loadPlayerMode === PLAYER_MODE_AUDIO
-
     assertVolume(options.volume)
     const reason = unsupported(environment, options.loadPlayerMode, userOptions.audioContext !== undefined)
     if (reason !== null) {
@@ -131,7 +139,7 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
     let volume = readInitialVolume(options.volume, options.persistVolume, environment.storage)
     let muted = false
     const graph = createAudioGraph(environment, { audioContext: userOptions.audioContext, gain: volumeToGain(volume), volumeTransitionTime: options.volumeTransitionTime, resumeTimeout: RESUME_TIMEOUT })
-    const silentMode = createSilentMode(environment, { playInSilentMode: options.playInSilentMode, usesWebAudio: !isAudioMode })
+    const silentMode = createSilentMode(environment, { playInSilentMode: options.playInSilentMode })
     let disconnected = false
     let detachVisibility: (() => void) | null = null
     let mutedByVisibility = false
@@ -185,22 +193,75 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         },
     }
 
-    // the default channel: the queue functions of the player (its volume stays at 100%, the
-    // player's volume is the master volume)
-    const defaultChannel = createQueueChannel(context, {
-        name: 'default',
+    const addChannel = (channelOptions: QueueChannelOptions): QueueChannelInternal => {
+        const loadPlayerMode = channelOptions.loadPlayerMode ?? PLAYER_MODE_AUDIO
+        const channelMode = createMode !== undefined
+            ? (channelGraph: ChannelGraph) => createMode(channelGraph, { name: channelOptions.name, loadPlayerMode })
+            : modeFor(environment, loadPlayerMode, { addAudioElementsToDom: channelOptions.addAudioElementsToDom ?? false, crossOrigin: channelOptions.crossOrigin ?? options.crossOrigin })
+        const channel = createQueueChannel(context, {
+            name: channelOptions.name,
+            loadPlayerMode,
+            volume: channelOptions.volume ?? 100,
+            loopQueue: channelOptions.loopQueue ?? false,
+            soundsBaseUrl: channelOptions.soundsBaseUrl ?? options.soundsBaseUrl,
+            playingProgressIntervalTime: channelOptions.playingProgressIntervalTime ?? DEFAULT_OPTIONS.playingProgressIntervalTime,
+            playNextOnEnded: channelOptions.playNextOnEnded ?? true,
+            stopOnReset: channelOptions.stopOnReset ?? true,
+            volumeTransitionTime: options.volumeTransitionTime,
+            onVolumeChange: channelOptions.onVolumeChange,
+            onCurrentSoundChange: channelOptions.onCurrentSoundChange,
+            onQueueChange: channelOptions.onQueueChange,
+        }, channelMode)
+        channels.push(channel)
+        return channel
+    }
+
+    // the default channel: the queue functions of the player (its own volume stays at 100
+    // unless the app changes it, the player's volume is the master volume)
+    const defaultChannel = addChannel({
+        name: DEFAULT_CHANNEL,
         loadPlayerMode: options.loadPlayerMode,
-        volume: 100,
         loopQueue: options.loopQueue,
-        soundsBaseUrl: options.soundsBaseUrl,
         playingProgressIntervalTime: options.playingProgressIntervalTime,
         playNextOnEnded: options.playNextOnEnded,
         stopOnReset: options.stopOnReset,
-        volumeTransitionTime: options.volumeTransitionTime,
+        addAudioElementsToDom: options.addAudioElementsToDom,
         onCurrentSoundChange: userOptions.onCurrentSoundChange,
         onQueueChange: userOptions.onQueueChange,
-    }, createMode ?? modeFor(environment, options.loadPlayerMode, { addAudioElementsToDom: options.addAudioElementsToDom, crossOrigin: options.crossOrigin }))
-    channels.push(defaultChannel)
+    })
+    const main = defaultChannel.channel
+
+    function addQueueChannel(channelOptions: QueueChannelOptions): QueueChannel {
+        ensureConnected()
+        const { name } = channelOptions
+        if (typeof name !== 'string' || name === '' || channels.some((channel) => channel.channel.name === name)) {
+            throw new PlayerError('invalid_argument', `a channel needs a name that no other channel of the player has, got ${JSON.stringify(name)}`)
+        }
+        if (channelOptions.volume !== undefined) {
+            assertVolume(channelOptions.volume)
+        }
+        const reasonForChannel = unsupported(environment, channelOptions.loadPlayerMode ?? PLAYER_MODE_AUDIO, true)
+        if (reasonForChannel !== null) {
+            throw new PlayerError('not_supported', reasonForChannel)
+        }
+        return addChannel(channelOptions).channel
+    }
+
+    async function removeChannel(name: string): Promise<void> {
+        ensureConnected()
+        const channel = channels.find((item) => item.channel.name === name)
+        if (channel === undefined || channel === defaultChannel) {
+            throw new PlayerError('invalid_argument', name === DEFAULT_CHANNEL ? 'the default channel can\'t be removed' : `the player has no channel ${JSON.stringify(name)}`)
+        }
+        channels.splice(channels.indexOf(channel), 1)
+        channel.dispose()
+        await context.freezeWhenIdle()
+    }
+
+    async function stopAll(): Promise<void> {
+        ensureConnected()
+        await Promise.all(channels.map((channel) => channel.channel.stop()))
+    }
 
     // ---- the master volume
 
@@ -294,7 +355,7 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         for (const channel of channels) {
             channel.unlock()
         }
-        silentMode.unlock()
+        silentMode.unlock(channels.some((channel) => channel.usesWebAudio))
         await graph.unlock()
     }
 
@@ -306,28 +367,33 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
     }
 
     return {
-        play: defaultChannel.play,
-        pause: defaultChannel.pause,
-        stop: defaultChannel.stop,
-        next: defaultChannel.next,
-        previous: defaultChannel.previous,
-        first: defaultChannel.first,
-        last: defaultChannel.last,
-        setPosition: defaultChannel.setPosition,
-        setPositionInSeconds: defaultChannel.setPositionInSeconds,
-        loadSound: defaultChannel.loadSound,
-        addSoundToQueue: defaultChannel.addSoundToQueue,
-        addSoundsToQueue: defaultChannel.addSoundsToQueue,
-        resetQueue: defaultChannel.resetQueue,
-        getQueue: defaultChannel.getQueue,
-        getCurrentSound: defaultChannel.getCurrentSound,
+        play: main.play,
+        pause: main.pause,
+        stop: main.stop,
+        next: main.next,
+        previous: main.previous,
+        first: main.first,
+        last: main.last,
+        setPosition: main.setPosition,
+        setPositionInSeconds: main.setPositionInSeconds,
+        loadSound: main.loadSound,
+        addSoundToQueue: main.addSoundToQueue,
+        addSoundsToQueue: main.addSoundsToQueue,
+        resetQueue: main.resetQueue,
+        getQueue: main.getQueue,
+        getCurrentSound: main.getCurrentSound,
         setVolume,
         getVolume: () => volume,
         mute: byApp(mute),
         unMute: byApp(unMute),
         isMuted: () => muted,
-        setLoopQueue: defaultChannel.setLoopQueue,
-        getLoopQueue: defaultChannel.getLoopQueue,
+        setLoopQueue: main.setLoopQueue,
+        getLoopQueue: main.getLoopQueue,
+        addQueueChannel,
+        getChannel: ((name?: string): Channel | null => name === undefined ? main : channels.find((channel) => channel.channel.name === name)?.channel ?? null) as Player['getChannel'],
+        getChannels: () => Object.freeze(channels.map((channel) => channel.channel)),
+        removeChannel,
+        stopAll,
         setVisibilityWatch,
         getVisibilityWatch: () => options.visibilityWatch,
         setVisibilityHiddenAction: (action) => {

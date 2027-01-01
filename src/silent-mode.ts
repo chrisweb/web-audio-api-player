@@ -2,30 +2,28 @@ import type { Environment } from './environment.ts'
 
 export interface SilentModeOptions {
     playInSilentMode: boolean
-    // ajax and fetch mode (an audio element already plays like media)
-    usesWebAudio: boolean
 }
 
 // what the silent switch of iOS does to the player
 export interface SilentMode {
-    // a sound starts playing, maybe in a user interaction
-    play(): void
+    // a sound starts playing, maybe in a user interaction; usesWebAudio: ajax and fetch mode, a
+    // sounds channel (an audio element already plays like media)
+    play(usesWebAudio: boolean): void
     // no sound plays anymore
     pause(): void
     // during a user interaction, without playing
-    unlock(): void
+    unlock(usesWebAudio: boolean): void
     dispose(): void
 }
 
 export function createSilentMode(environment: Pick<Environment, 'setAudioSessionType' | 'isAppleMobile' | 'createAudioElement'>, options: SilentModeOptions): SilentMode {
 
-    const needsElement = options.playInSilentMode && options.usesWebAudio && environment.isAppleMobile
     let element: SilentElement | null = null
 
     // Safari 16.4 has an audio session, iOS before it gets the silent element
-    const declare = (): SilentElement | null => {
+    const declare = (usesWebAudio: boolean): SilentElement | null => {
         const hasAudioSession = environment.setAudioSessionType(options.playInSilentMode ? 'playback' : 'ambient')
-        if (hasAudioSession || !needsElement) {
+        if (hasAudioSession || !(options.playInSilentMode && usesWebAudio && environment.isAppleMobile)) {
             return null
         }
         element ??= createSilentElement(environment)
@@ -33,14 +31,14 @@ export function createSilentMode(environment: Pick<Environment, 'setAudioSession
     }
 
     return {
-        play: () => {
-            declare()?.start()
+        play: (usesWebAudio) => {
+            declare(usesWebAudio)?.start()
         },
         pause: () => {
             element?.stop()
         },
-        unlock: () => {
-            declare()?.unlock()
+        unlock: (usesWebAudio) => {
+            declare(usesWebAudio)?.unlock()
         },
         dispose: () => {
             element?.dispose()

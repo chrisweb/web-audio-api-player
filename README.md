@@ -355,9 +355,9 @@ player.addSoundToQueue({ soundAttributes: mySoundAttributes })
 * `getQueue()` returns the sounds of the queue
 * `getCurrentSound()` returns the current sound, or null, useful if you want to do things in your UI like `getCurrentSound()?.getLoop()` to check if the loop feature is on or off for the current song
 * `loadSound(sound, afterLoadingAction?)` loads a sound (a sound or its id) without playing it, useful to know its duration early, `afterLoadingAction` (optional) is `AFTER_LOADING_PLAY` (play it once loaded) or `AFTER_LOADING_SEEK` (go to its `seekPercentage`), in audio mode the player has only one audio element: loading another sound stops the current one
-* `setVolume(volume)` sets the volume in percent (0 to 100), resolves with the new volume, while muted the new volume gets saved and applies when you unmute
+* `setVolume(volume)` sets the master volume in percent (0 to 100), every [channel](#channels) plays under it, resolves with the new volume, while muted the new volume gets saved and applies when you unmute
 * `getVolume()` returns the volume (also while muted, use `isMuted()` to know whether it is muted)
-* `mute()` mutes the player
+* `mute()` mutes the player (every channel)
 * `unMute()` unmutes the player, at the volume it has
 * `isMuted()` true if the player is muted
 * `setLoopQueue(loopQueue)` and `getLoopQueue()` change and read the `loopQueue` option
@@ -365,7 +365,43 @@ player.addSoundToQueue({ soundAttributes: mySoundAttributes })
 * `setVisibilityHiddenAction(action)` and `getVisibilityHiddenAction()` change and read the `visibilityHiddenAction` option
 * `getAudioContext()` returns the [AudioContext](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext) of the player (it creates it when there is none yet), before the first user interaction it can still be suspended
 * `manuallyUnlockAudio()` unlocks audio, call it inside an event handler of a user interaction (a click for example), see ["locked audio"](#locked-audio-autoplay-and-mobile)
+* `addQueueChannel(options)` adds a [queue channel](#channels): another queue that plays at the same time as the player's own, returns the channel
+* `getChannel(name?)` returns the channel with that name, or `null`; without a name: the default channel, the one the player's queue functions use
+* `getChannels()` returns every channel, the default channel first, in the order they were added
+* `removeChannel(name)` stops the sounds of a channel and frees them, its functions throw a `disconnected` error afterwards, the default channel can't be removed
+* `stopAll()` stops every channel
 * `disconnect()` stops the player, removes every listener it added to the page and frees its resources, call it when you don't need the player anymore (in react: when the component unmounts), calling it again does nothing; afterwards the functions that act (`play()`, `setVolume()`, `addSoundToQueue()`, ...) reject or throw a `disconnected` error, the getters (`getQueue()`, `getVolume()`, ...) keep answering
+
+### channels
+
+A player can play several things at the same time, each in its own channel: the music, an ambient loop, a voice. Every channel has its own queue and its own volume, all of them play under the master volume of the player, share its audio context and get unlocked together.
+
+The player's own queue functions (`play()`, `addSoundToQueue()`, ...) use the default channel, its name is `DEFAULT_CHANNEL` ('default'): a player without other channels works as before. Add more with `addQueueChannel()`:
+
+```ts
+import { createPlayer, PLAYER_MODE_AUDIO, PLAYER_MODE_AJAX } from 'web-audio-api-player'
+
+const player = createPlayer({ loadPlayerMode: PLAYER_MODE_AUDIO })
+player.addSoundToQueue({ soundAttributes: { source: { url: '/music/song.mp3', codec: 'mp3' } } })
+
+// the rain of a scene, at the same time as the music
+const ambient = player.addQueueChannel({ name: 'ambient', loadPlayerMode: PLAYER_MODE_AJAX, loopQueue: true, volume: 60 })
+ambient.addSoundToQueue({ soundAttributes: { source: { url: '/sounds/rain.mp3', codec: 'mp3' }, loop: true } })
+
+await player.play()
+await ambient.play()
+// a volume slider for the ambient sounds
+await ambient.setVolume(40)
+```
+
+A queue channel (its `kind` is `CHANNEL_KIND_QUEUE`) has the queue and playback functions of the player: `play()`, `pause()`, `stop()`, `next()`, `previous()`, `first()`, `last()`, `setPosition()`, `setPositionInSeconds()`, `loadSound()`, `addSoundToQueue()`, `addSoundsToQueue()`, `resetQueue()`, `getQueue()`, `getCurrentSound()`, `setLoopQueue()` and `getLoopQueue()` (the `QueueControls` type), plus what every channel has (the `ChannelBase` type):
+
+* `name` the channel's name
+* `kind` what kind of channel it is
+* `setVolume(volume)`, `getVolume()`, `mute()`, `unMute()` and `isMuted()`: the channel's own volume (0 to 100, default 100, not saved in the browser), muting the player doesn't change it and the reverse
+* `isPlaying()` true while a sound of the channel plays
+
+The options of `addQueueChannel()` (the `QueueChannelOptions` type): `name` (required, unique, not `DEFAULT_CHANNEL`), `loadPlayerMode`, `volume`, `loopQueue`, `soundsBaseUrl` (default: the player's), `playingProgressIntervalTime`, `playNextOnEnded`, `stopOnReset`, `crossOrigin` (default: the player's), `addAudioElementsToDom`, and the callbacks `onVolumeChange`, `onCurrentSoundChange` and `onQueueChange` of the channel. The `Channel` type is any channel. Errors of every channel go to the player's `onError`, the visibility watch pauses (or mutes) every channel and plays each one again, and the audio context gets suspended only when no channel plays anymore.
 
 ### sound attributes
 

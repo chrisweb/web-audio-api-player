@@ -5,7 +5,8 @@ import { browserEnvironment } from '../../../src/environment.ts'
 import type { Environment } from '../../../src/environment.ts'
 import type { PlaybackMode, ProgressCallback } from '../../../src/modes/types.ts'
 import type { SoundRecord } from '../../../src/sound.ts'
-import type { PlayerOptions, SoundId } from '../../../src/types.ts'
+import type { PlayerMode, PlayerOptions, SoundId } from '../../../src/types.ts'
+import { DEFAULT_CHANNEL } from '../../../src/constants.ts'
 import { installBrowser } from './browser.ts'
 import type { InstallBrowserOptions } from './browser.ts'
 
@@ -169,18 +170,30 @@ export async function cleanupPlayers(): Promise<void> {
 export function createTestPlayer(options: PlayerOptions = {}, browserOptions: InstallBrowserOptions = {}, changeEnvironment: (environment: Environment) => Environment = (environment) => environment) {
     const browser = installBrowser(browserOptions)
     const environment = changeEnvironment(browserEnvironment(browser.globals))
-    let graph: ChannelGraph | null = null
-    const { mode, control } = createFakeMode(() => graph)
-    const player = createPlayerWithEnvironment({ persistVolume: false, ...options }, environment, (playerGraph) => {
-        graph = playerGraph
+    // every channel gets its own fake mode: the channel's name leads to its control
+    const controls = new Map<string, FakeModeControl>()
+    const modeCalls: { name: string, loadPlayerMode: PlayerMode }[] = []
+    const player = createPlayerWithEnvironment({ persistVolume: false, ...options }, environment, (playerGraph, channel) => {
+        modeCalls.push({ name: channel.name, loadPlayerMode: channel.loadPlayerMode })
+        const { mode, control } = createFakeMode(() => playerGraph)
+        controls.set(channel.name, control)
         return mode
     })
+    const document = browser.window.document as unknown as Document
     const testPlayer = {
         player,
-        control,
+        // the default channel's
+        control: controls.get(DEFAULT_CHANNEL) as FakeModeControl,
+        controlOf: (name: string) => controls.get(name) as FakeModeControl,
+        mode: { calls: modeCalls },
         browser,
         environment,
         add: (id: SoundId, extra: Record<string, unknown> = {}) => player.addSoundToQueue({ soundAttributes: { id, source: { url: `${String(id)}.mp3`, codec: 'mp3' }, ...extra } }),
+        // the page gets hidden or shows again (the visibility watch)
+        hide: (hidden: boolean) => {
+            Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+            document.dispatchEvent(new (browser.window as unknown as { Event: typeof Event }).Event('visibilitychange'))
+        },
         restore: async () => {
             if (!activePlayers.delete(testPlayer)) {
                 return

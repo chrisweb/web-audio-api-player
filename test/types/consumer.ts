@@ -22,6 +22,8 @@ import {
     SOUND_STATE_PLAYING,
     SOUND_STATE_PAUSED,
     SOUND_STATE_SEEKING,
+    DEFAULT_CHANNEL,
+    CHANNEL_KIND_QUEUE,
 } from '../../dist/index.js'
 import type {
     Player,
@@ -38,6 +40,12 @@ import type {
     WhereInQueue,
     AfterLoadingAction,
     PlayerErrorCode,
+    Channel,
+    ChannelBase,
+    ChannelKind,
+    QueueChannel,
+    QueueChannelOptions,
+    QueueControls,
 } from '../../dist/index.js'
 
 const modes: PlayerMode[] = [PLAYER_MODE_AUDIO, PLAYER_MODE_AJAX, PLAYER_MODE_FETCH]
@@ -77,6 +85,33 @@ const sound: SoundView = player.addSoundToQueue(queueOptions)
 const after: SoundView[] = player.addSoundsToQueue([{ soundAttributes: { id: 'b' }, whereInQueue: { afterSoundId: 'a' } }])
 const playOptions: PlayOptions = { whichSound: PLAY_SOUND_NEXT, playTimeOffset: 2 }
 const choices = [PLAY_SOUND_PREVIOUS, PLAY_SOUND_FIRST, PLAY_SOUND_LAST]
+
+const channelOptions: QueueChannelOptions = {
+    name: 'ambient',
+    loadPlayerMode: PLAYER_MODE_AJAX,
+    volume: 60,
+    loopQueue: true,
+    onVolumeChange: (volume: number, isMuted: boolean) => [volume, isMuted],
+}
+
+export async function useChannels(): Promise<unknown[]> {
+    const ambient: QueueChannel = player.addQueueChannel(channelOptions)
+    const main: QueueChannel = player.getChannel()
+    const named: Channel | null = player.getChannel(DEFAULT_CHANNEL)
+    const all: readonly Channel[] = player.getChannels()
+    const kind: ChannelKind = ambient.kind
+    const isQueue: boolean = kind === CHANNEL_KIND_QUEUE
+    const base: ChannelBase = ambient
+    const controls: QueueControls = ambient
+    const rain: SoundView = ambient.addSoundToQueue({ soundAttributes: { id: 'rain' } })
+    const volume: number = await ambient.setVolume(40)
+    await ambient.mute()
+    const playing: boolean = base.isPlaying() || ambient.isMuted()
+    await controls.play()
+    await player.stopAll()
+    await player.removeChannel('ambient')
+    return [main.name, named, all, isQueue, rain, volume, playing, ambient.getVolume()]
+}
 
 export async function useEverything(): Promise<unknown[]> {
     const played: SoundView | null = await player.play(playOptions)

@@ -22,5 +22,8 @@ test('constants keep the 5.x values', () => {
         SOUND_STATE_PLAYING: 'sound_state_playing',
         SOUND_STATE_PAUSED: 'sound_state_paused',
         SOUND_STATE_SEEKING: 'sound_state_seeking',
+        // new in 6.0
+        DEFAULT_CHANNEL: 'default',
+        CHANNEL_KIND_QUEUE: 'channel_kind_queue',
     })
 })

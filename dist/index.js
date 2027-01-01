@@ -17,6 +17,9 @@ const SOUND_STATE_LOADING = 'sound_state_loading';
 const SOUND_STATE_PLAYING = 'sound_state_playing';
 const SOUND_STATE_PAUSED = 'sound_state_paused';
 const SOUND_STATE_SEEKING = 'sound_state_seeking';
+// the name of the player's own queue channel
+const DEFAULT_CHANNEL = 'default';
+const CHANNEL_KIND_QUEUE = 'channel_kind_queue';
 
 // the one class of the API, so that users can check errors with instanceof
 class PlayerError extends Error {
@@ -356,28 +359,27 @@ function attachUnlockListeners(document, unlock, onError) {
 }
 
 function createSilentMode(environment, options) {
-    const needsElement = options.playInSilentMode && options.usesWebAudio && environment.isAppleMobile;
     let element = null;
     // Safari 16.4 has an audio session, iOS before it gets the silent element
-    const declare = () => {
+    const declare = (usesWebAudio) => {
         const hasAudioSession = environment.setAudioSessionType(options.playInSilentMode ? 'playback' : 'ambient');
-        if (hasAudioSession || !needsElement) {
+        if (hasAudioSession || !(options.playInSilentMode && usesWebAudio && environment.isAppleMobile)) {
             return null;
         }
         element !== null && element !== void 0 ? element : (element = createSilentElement(environment));
         return element;
     };
     return {
-        play: () => {
+        play: (usesWebAudio) => {
             var _a;
-            (_a = declare()) === null || _a === void 0 ? void 0 : _a.start();
+            (_a = declare(usesWebAudio)) === null || _a === void 0 ? void 0 : _a.start();
         },
         pause: () => {
             element === null || element === void 0 ? void 0 : element.stop();
         },
-        unlock: () => {
+        unlock: (usesWebAudio) => {
             var _a;
-            (_a = declare()) === null || _a === void 0 ? void 0 : _a.unlock();
+            (_a = declare(usesWebAudio)) === null || _a === void 0 ? void 0 : _a.unlock();
         },
         dispose: () => {
             element === null || element === void 0 ? void 0 : element.dispose();
@@ -696,7 +698,7 @@ function startProgressLoop(frames, intervalTime, tick) {
 }
 
 function createQueueChannel(context, settings, createMode) {
-    const { environment, graph, silentMode, reportError, safely, ensureConnected } = context;
+    const { environment, graph, silentMode, reportError, safely } = context;
     const isAudioMode = settings.loadPlayerMode === PLAYER_MODE_AUDIO;
     const channelGraph = createChannelGraph(graph, { gain: volumeToGain(settings.volume), volumeTransitionTime: settings.volumeTransitionTime });
     const mode = createMode(channelGraph);
@@ -712,14 +714,23 @@ function createQueueChannel(context, settings, createMode) {
     // the sound the onPlaying loop reports
     let progressRecord = null;
     let pausedByVisibility = false;
+    let volume = settings.volume;
+    let muted = false;
+    let removed = false;
     // ---- helpers
+    const ensureConnected = () => {
+        context.ensureConnected();
+        if (removed) {
+            throw new PlayerError('disconnected', `the channel ${settings.name} was removed`);
+        }
+    };
     const viewOf = (record) => views.get(record);
     const currentRecord = () => { var _a, _b; return (_b = (_a = resolveSound(queue, 'current', false)) === null || _a === void 0 ? void 0 : _a.item) !== null && _b !== void 0 ? _b : null; };
     const isPlaying = () => queue.items.some((item) => item.state === SOUND_STATE_PLAYING || item.state === SOUND_STATE_SEEKING);
     const transition = (record, event) => {
         record.state = nextState(record.state, event);
         if (record.state === SOUND_STATE_PLAYING) {
-            silentMode.play();
+            silentMode.play(!isAudioMode);
         }
         else if (record.state === SOUND_STATE_PAUSED || record.state === SOUND_STATE_STOPPED) {
             context.pauseSilentModeWhenIdle();
@@ -856,7 +867,7 @@ function createQueueChannel(context, settings, createMode) {
         }
     };
     const onSoundEnded = (record) => {
-        if (context.isDisconnected() || record.state !== SOUND_STATE_PLAYING) {
+        if (removed || context.isDisconnected() || record.state !== SOUND_STATE_PLAYING) {
             return;
         }
         endProgress();
@@ -911,7 +922,7 @@ function createQueueChannel(context, settings, createMode) {
             haltRecord(previous);
         }
         // also during the user interaction (iOS)
-        silentMode.play();
+        silentMode.play(!isAudioMode);
         const { playTimeOffset } = playOptions;
         if (record.state === SOUND_STATE_PLAYING || record.state === SOUND_STATE_SEEKING) {
             if (playTimeOffset !== undefined) {
@@ -1111,7 +1122,25 @@ function createQueueChannel(context, settings, createMode) {
         pausedByVisibility = false;
         return action(...args);
     };
-    return {
+    // ---- the channel's volume
+    const applyGain = () => channelGraph.setGain(muted ? 0 : volumeToGain(volume));
+    const emitVolumeChange = () => {
+        const callback = settings.onVolumeChange;
+        if (callback !== undefined) {
+            safely(() => callback(volume, muted));
+        }
+    };
+    const setMuted = async (mutedNow) => {
+        ensureConnected();
+        if (muted !== mutedNow) {
+            muted = mutedNow;
+            await applyGain();
+            emitVolumeChange();
+        }
+    };
+    const channel = {
+        name: settings.name,
+        kind: CHANNEL_KIND_QUEUE,
         play: byApp(play),
         pause: byApp(pause),
         stop: byApp(stop),
@@ -1168,6 +1197,26 @@ function createQueueChannel(context, settings, createMode) {
             settings.loopQueue = loopQueue;
         },
         getLoopQueue: () => settings.loopQueue,
+        setVolume: async (newVolume) => {
+            ensureConnected();
+            assertVolume(newVolume);
+            volume = newVolume;
+            // while muted the gain stays at 0, unMute() applies the new volume
+            if (!muted) {
+                await applyGain();
+            }
+            emitVolumeChange();
+            return volume;
+        },
+        getVolume: () => volume,
+        mute: () => setMuted(true),
+        unMute: () => setMuted(false),
+        isMuted: () => muted,
+        isPlaying,
+    };
+    return {
+        channel,
+        usesWebAudio: !isAudioMode,
         isPlaying,
         hide: () => {
             var _a;
@@ -1187,6 +1236,7 @@ function createQueueChannel(context, settings, createMode) {
             (_a = mode.unlock) === null || _a === void 0 ? void 0 : _a.call(mode);
         },
         dispose: () => {
+            removed = true;
             operation += 1;
             endProgress();
             for (const record of queue.items) {
@@ -1809,10 +1859,9 @@ function modeFor(environment, loadPlayerMode, settings) {
         ? createAudioElementMode(graph, environment, settings)
         : createBufferMode(graph, loadPlayerMode === PLAYER_MODE_FETCH ? createFetchLoader(environment, settings.crossOrigin) : createXhrLoader(environment, settings.crossOrigin));
 }
-// createPlayer with another browser (tests) and, for tests, another player mode
+// createPlayer with another browser (tests) and, for tests, other player modes
 function createPlayerWithEnvironment(userOptions, environment, createMode) {
     const options = playerOptionsOf(userOptions);
-    const isAudioMode = options.loadPlayerMode === PLAYER_MODE_AUDIO;
     assertVolume(options.volume);
     const reason = unsupported(environment, options.loadPlayerMode, userOptions.audioContext !== undefined);
     if (reason !== null) {
@@ -1821,7 +1870,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
     let volume = readInitialVolume(options.volume, options.persistVolume, environment.storage);
     let muted = false;
     const graph = createAudioGraph(environment, { audioContext: userOptions.audioContext, gain: volumeToGain(volume), volumeTransitionTime: options.volumeTransitionTime, resumeTimeout: RESUME_TIMEOUT });
-    const silentMode = createSilentMode(environment, { playInSilentMode: options.playInSilentMode, usesWebAudio: !isAudioMode });
+    const silentMode = createSilentMode(environment, { playInSilentMode: options.playInSilentMode });
     let disconnected = false;
     let detachVisibility = null;
     let mutedByVisibility = false;
@@ -1870,21 +1919,71 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
             }
         },
     };
-    // the default channel: the queue functions of the player (its volume stays at 100%, the
-    // player's volume is the master volume)
-    const defaultChannel = createQueueChannel(context, {
+    const addChannel = (channelOptions) => {
+        var _a, _b, _c, _d, _e, _f, _g, _h, _j;
+        const loadPlayerMode = (_a = channelOptions.loadPlayerMode) !== null && _a !== void 0 ? _a : PLAYER_MODE_AUDIO;
+        const channelMode = modeFor(environment, loadPlayerMode, { addAudioElementsToDom: (_b = channelOptions.addAudioElementsToDom) !== null && _b !== void 0 ? _b : false, crossOrigin: (_c = channelOptions.crossOrigin) !== null && _c !== void 0 ? _c : options.crossOrigin });
+        const channel = createQueueChannel(context, {
+            name: channelOptions.name,
+            loadPlayerMode,
+            volume: (_d = channelOptions.volume) !== null && _d !== void 0 ? _d : 100,
+            loopQueue: (_e = channelOptions.loopQueue) !== null && _e !== void 0 ? _e : false,
+            soundsBaseUrl: (_f = channelOptions.soundsBaseUrl) !== null && _f !== void 0 ? _f : options.soundsBaseUrl,
+            playingProgressIntervalTime: (_g = channelOptions.playingProgressIntervalTime) !== null && _g !== void 0 ? _g : DEFAULT_OPTIONS.playingProgressIntervalTime,
+            playNextOnEnded: (_h = channelOptions.playNextOnEnded) !== null && _h !== void 0 ? _h : true,
+            stopOnReset: (_j = channelOptions.stopOnReset) !== null && _j !== void 0 ? _j : true,
+            volumeTransitionTime: options.volumeTransitionTime,
+            onVolumeChange: channelOptions.onVolumeChange,
+            onCurrentSoundChange: channelOptions.onCurrentSoundChange,
+            onQueueChange: channelOptions.onQueueChange,
+        }, channelMode);
+        channels.push(channel);
+        return channel;
+    };
+    // the default channel: the queue functions of the player (its own volume stays at 100
+    // unless the app changes it, the player's volume is the master volume)
+    const defaultChannel = addChannel({
+        name: DEFAULT_CHANNEL,
         loadPlayerMode: options.loadPlayerMode,
-        volume: 100,
         loopQueue: options.loopQueue,
-        soundsBaseUrl: options.soundsBaseUrl,
         playingProgressIntervalTime: options.playingProgressIntervalTime,
         playNextOnEnded: options.playNextOnEnded,
         stopOnReset: options.stopOnReset,
-        volumeTransitionTime: options.volumeTransitionTime,
+        addAudioElementsToDom: options.addAudioElementsToDom,
         onCurrentSoundChange: userOptions.onCurrentSoundChange,
         onQueueChange: userOptions.onQueueChange,
-    }, modeFor(environment, options.loadPlayerMode, { addAudioElementsToDom: options.addAudioElementsToDom, crossOrigin: options.crossOrigin }));
-    channels.push(defaultChannel);
+    });
+    const main = defaultChannel.channel;
+    function addQueueChannel(channelOptions) {
+        var _a;
+        ensureConnected();
+        const { name } = channelOptions;
+        if (typeof name !== 'string' || name === '' || channels.some((channel) => channel.channel.name === name)) {
+            throw new PlayerError('invalid_argument', `a channel needs a name that no other channel of the player has, got ${JSON.stringify(name)}`);
+        }
+        if (channelOptions.volume !== undefined) {
+            assertVolume(channelOptions.volume);
+        }
+        const reasonForChannel = unsupported(environment, (_a = channelOptions.loadPlayerMode) !== null && _a !== void 0 ? _a : PLAYER_MODE_AUDIO, true);
+        if (reasonForChannel !== null) {
+            throw new PlayerError('not_supported', reasonForChannel);
+        }
+        return addChannel(channelOptions).channel;
+    }
+    async function removeChannel(name) {
+        ensureConnected();
+        const channel = channels.find((item) => item.channel.name === name);
+        if (channel === undefined || channel === defaultChannel) {
+            throw new PlayerError('invalid_argument', name === DEFAULT_CHANNEL ? 'the default channel can\'t be removed' : `the player has no channel ${JSON.stringify(name)}`);
+        }
+        channels.splice(channels.indexOf(channel), 1);
+        channel.dispose();
+        await context.freezeWhenIdle();
+    }
+    async function stopAll() {
+        ensureConnected();
+        await Promise.all(channels.map((channel) => channel.channel.stop()));
+    }
     // ---- the master volume
     const emitVolumeChange = () => {
         const callback = userOptions.onVolumeChange;
@@ -1968,7 +2067,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         for (const channel of channels) {
             channel.unlock();
         }
-        silentMode.unlock();
+        silentMode.unlock(channels.some((channel) => channel.usesWebAudio));
         await graph.unlock();
     };
     // ---- the player
@@ -1977,28 +2076,33 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         setVisibilityWatch(true);
     }
     return {
-        play: defaultChannel.play,
-        pause: defaultChannel.pause,
-        stop: defaultChannel.stop,
-        next: defaultChannel.next,
-        previous: defaultChannel.previous,
-        first: defaultChannel.first,
-        last: defaultChannel.last,
-        setPosition: defaultChannel.setPosition,
-        setPositionInSeconds: defaultChannel.setPositionInSeconds,
-        loadSound: defaultChannel.loadSound,
-        addSoundToQueue: defaultChannel.addSoundToQueue,
-        addSoundsToQueue: defaultChannel.addSoundsToQueue,
-        resetQueue: defaultChannel.resetQueue,
-        getQueue: defaultChannel.getQueue,
-        getCurrentSound: defaultChannel.getCurrentSound,
+        play: main.play,
+        pause: main.pause,
+        stop: main.stop,
+        next: main.next,
+        previous: main.previous,
+        first: main.first,
+        last: main.last,
+        setPosition: main.setPosition,
+        setPositionInSeconds: main.setPositionInSeconds,
+        loadSound: main.loadSound,
+        addSoundToQueue: main.addSoundToQueue,
+        addSoundsToQueue: main.addSoundsToQueue,
+        resetQueue: main.resetQueue,
+        getQueue: main.getQueue,
+        getCurrentSound: main.getCurrentSound,
         setVolume,
         getVolume: () => volume,
         mute: byApp(mute),
         unMute: byApp(unMute),
         isMuted: () => muted,
-        setLoopQueue: defaultChannel.setLoopQueue,
-        getLoopQueue: defaultChannel.getLoopQueue,
+        setLoopQueue: main.setLoopQueue,
+        getLoopQueue: main.getLoopQueue,
+        addQueueChannel,
+        getChannel: ((name) => { var _a, _b; return name === undefined ? main : (_b = (_a = channels.find((channel) => channel.channel.name === name)) === null || _a === void 0 ? void 0 : _a.channel) !== null && _b !== void 0 ? _b : null; }),
+        getChannels: () => Object.freeze(channels.map((channel) => channel.channel)),
+        removeChannel,
+        stopAll,
         setVisibilityWatch,
         getVisibilityWatch: () => options.visibilityWatch,
         setVisibilityHiddenAction: (action) => {
@@ -2032,5 +2136,5 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
     };
 }
 
-export { AFTER_LOADING_PLAY, AFTER_LOADING_SEEK, PLAYER_MODE_AJAX, PLAYER_MODE_AUDIO, PLAYER_MODE_FETCH, PLAY_SOUND_FIRST, PLAY_SOUND_LAST, PLAY_SOUND_NEXT, PLAY_SOUND_PREVIOUS, PlayerError, SOUND_STATE_LOADING, SOUND_STATE_PAUSED, SOUND_STATE_PLAYING, SOUND_STATE_SEEKING, SOUND_STATE_STOPPED, VISIBILITY_HIDDEN_ACTION_MUTE, VISIBILITY_HIDDEN_ACTION_PAUSE, WHERE_IN_QUEUE_AT_END, WHERE_IN_QUEUE_AT_START, createPlayer, isSupported };
+export { AFTER_LOADING_PLAY, AFTER_LOADING_SEEK, CHANNEL_KIND_QUEUE, DEFAULT_CHANNEL, PLAYER_MODE_AJAX, PLAYER_MODE_AUDIO, PLAYER_MODE_FETCH, PLAY_SOUND_FIRST, PLAY_SOUND_LAST, PLAY_SOUND_NEXT, PLAY_SOUND_PREVIOUS, PlayerError, SOUND_STATE_LOADING, SOUND_STATE_PAUSED, SOUND_STATE_PLAYING, SOUND_STATE_SEEKING, SOUND_STATE_STOPPED, VISIBILITY_HIDDEN_ACTION_MUTE, VISIBILITY_HIDDEN_ACTION_PAUSE, WHERE_IN_QUEUE_AT_END, WHERE_IN_QUEUE_AT_START, createPlayer, isSupported };
 //# sourceMappingURL=index.js.map

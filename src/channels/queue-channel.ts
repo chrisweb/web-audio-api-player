@@ -1,4 +1,5 @@
 import {
+    CHANNEL_KIND_QUEUE,
     PLAYER_MODE_AUDIO,
     AFTER_LOADING_PLAY,
     AFTER_LOADING_SEEK,
@@ -14,7 +15,7 @@ import { PlayerError, isAbortError, toPlayerError } from '../errors.ts'
 import { createChannelGraph } from '../audio-graph.ts'
 import { chooseSource } from '../sources.ts'
 import { createQueue, addToQueue, resolveSound, withCurrentIndex } from '../queue.ts'
-import { volumeToGain } from '../volume.ts'
+import { assertVolume, volumeToGain } from '../volume.ts'
 import { nextState } from '../sound-state.ts'
 import { createSoundRecord, createSoundView, createIdGenerator } from '../sound.ts'
 import { startProgressLoop } from '../progress.ts'
@@ -28,6 +29,7 @@ import type {
     PlayOptions,
     PlayerMode,
     PlayerOptions,
+    QueueChannel,
     SoundId,
     SoundView,
     SoundsQueueOptions,
@@ -46,29 +48,17 @@ export interface QueueChannelSettings {
     playNextOnEnded: boolean
     stopOnReset: boolean
     volumeTransitionTime: number
+    onVolumeChange?: PlayerOptions['onVolumeChange']
     onCurrentSoundChange?: PlayerOptions['onCurrentSoundChange']
     onQueueChange?: PlayerOptions['onQueueChange']
 }
 
 // a queue and one sound at a time (the default channel is one)
 export interface QueueChannelInternal {
-    play(options?: PlayOptions): Promise<SoundView | null>
-    pause(): Promise<SoundView | null>
-    stop(): Promise<SoundView | null>
-    next(): Promise<SoundView | null>
-    previous(): Promise<SoundView | null>
-    first(): Promise<SoundView | null>
-    last(): Promise<SoundView | null>
-    setPosition(percent: number): Promise<void>
-    setPositionInSeconds(seconds: number): Promise<void>
-    loadSound(sound: SoundView | SoundId, afterLoadingAction?: AfterLoadingAction): Promise<SoundView>
-    addSoundToQueue(options: SoundsQueueOptions): SoundView
-    addSoundsToQueue(options: SoundsQueueOptions[]): SoundView[]
-    resetQueue(): Promise<void>
-    getQueue(): readonly SoundView[]
-    getCurrentSound(): SoundView | null
-    setLoopQueue(loopQueue: boolean): void
-    getLoopQueue(): boolean
+    // what the app gets
+    readonly channel: QueueChannel
+    // ajax and fetch mode
+    readonly usesWebAudio: boolean
     // a sound plays or seeks
     isPlaying(): boolean
     // the page got hidden (visibility watch, pause action): pauses the sound that plays
@@ -77,13 +67,14 @@ export interface QueueChannelInternal {
     show(): void
     // during a user interaction (the audio element of iOS)
     unlock(): void
-    // halts every sound, frees the mode and the channel's nodes
+    // halts every sound, frees the mode and the channel's nodes; afterwards the channel's
+    // functions throw disconnected
     dispose(): void
 }
 
 export function createQueueChannel(context: ChannelContext, settings: QueueChannelSettings, createMode: (graph: ChannelGraph) => PlaybackMode): QueueChannelInternal {
 
-    const { environment, graph, silentMode, reportError, safely, ensureConnected } = context
+    const { environment, graph, silentMode, reportError, safely } = context
     const isAudioMode = settings.loadPlayerMode === PLAYER_MODE_AUDIO
     const channelGraph = createChannelGraph(graph, { gain: volumeToGain(settings.volume), volumeTransitionTime: settings.volumeTransitionTime })
     const mode = createMode(channelGraph)
@@ -100,8 +91,18 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
     // the sound the onPlaying loop reports
     let progressRecord: SoundRecord | null = null
     let pausedByVisibility = false
+    let volume = settings.volume
+    let muted = false
+    let removed = false
 
     // ---- helpers
+
+    const ensureConnected = (): void => {
+        context.ensureConnected()
+        if (removed) {
+            throw new PlayerError('disconnected', `the channel ${settings.name} was removed`)
+        }
+    }
 
     const viewOf = (record: SoundRecord): SoundView => views.get(record) as SoundView
 
@@ -112,7 +113,7 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
     const transition = (record: SoundRecord, event: SoundEvent): void => {
         record.state = nextState(record.state, event)
         if (record.state === SOUND_STATE_PLAYING) {
-            silentMode.play()
+            silentMode.play(!isAudioMode)
         } else if (record.state === SOUND_STATE_PAUSED || record.state === SOUND_STATE_STOPPED) {
             context.pauseSilentModeWhenIdle()
         }
@@ -257,7 +258,7 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
     }
 
     const onSoundEnded = (record: SoundRecord): void => {
-        if (context.isDisconnected() || record.state !== SOUND_STATE_PLAYING) {
+        if (removed || context.isDisconnected() || record.state !== SOUND_STATE_PLAYING) {
             return
         }
         endProgress()
@@ -314,7 +315,7 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
             haltRecord(previous)
         }
         // also during the user interaction (iOS)
-        silentMode.play()
+        silentMode.play(!isAudioMode)
         const { playTimeOffset } = playOptions
         if (record.state === SOUND_STATE_PLAYING || record.state === SOUND_STATE_SEEKING) {
             if (playTimeOffset !== undefined) {
@@ -513,7 +514,29 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
         return action(...args)
     }
 
-    return {
+    // ---- the channel's volume
+
+    const applyGain = (): Promise<void> => channelGraph.setGain(muted ? 0 : volumeToGain(volume))
+
+    const emitVolumeChange = (): void => {
+        const callback = settings.onVolumeChange
+        if (callback !== undefined) {
+            safely(() => callback(volume, muted))
+        }
+    }
+
+    const setMuted = async (mutedNow: boolean): Promise<void> => {
+        ensureConnected()
+        if (muted !== mutedNow) {
+            muted = mutedNow
+            await applyGain()
+            emitVolumeChange()
+        }
+    }
+
+    const channel: QueueChannel = {
+        name: settings.name,
+        kind: CHANNEL_KIND_QUEUE,
         play: byApp(play),
         pause: byApp(pause),
         stop: byApp(stop),
@@ -568,6 +591,27 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
             settings.loopQueue = loopQueue
         },
         getLoopQueue: () => settings.loopQueue,
+        setVolume: async (newVolume) => {
+            ensureConnected()
+            assertVolume(newVolume)
+            volume = newVolume
+            // while muted the gain stays at 0, unMute() applies the new volume
+            if (!muted) {
+                await applyGain()
+            }
+            emitVolumeChange()
+            return volume
+        },
+        getVolume: () => volume,
+        mute: () => setMuted(true),
+        unMute: () => setMuted(false),
+        isMuted: () => muted,
+        isPlaying,
+    }
+
+    return {
+        channel,
+        usesWebAudio: !isAudioMode,
         isPlaying,
         hide: () => {
             pausedByVisibility = currentRecord()?.state === SOUND_STATE_PLAYING
@@ -585,6 +629,7 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
             mode.unlock?.()
         },
         dispose: () => {
+            removed = true
             operation += 1
             endProgress()
             for (const record of queue.items) {

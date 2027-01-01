@@ -16,6 +16,8 @@ declare const SOUND_STATE_LOADING = "sound_state_loading";
 declare const SOUND_STATE_PLAYING = "sound_state_playing";
 declare const SOUND_STATE_PAUSED = "sound_state_paused";
 declare const SOUND_STATE_SEEKING = "sound_state_seeking";
+declare const DEFAULT_CHANNEL = "default";
+declare const CHANNEL_KIND_QUEUE = "channel_kind_queue";
 
 type PlayerErrorCode = 'not_supported' | 'no_supported_source' | 'unknown_codec' | 'load_failed' | 'decode_failed' | 'play_not_allowed' | 'invalid_argument' | 'disconnected';
 interface PlayerErrorOptions {
@@ -124,7 +126,7 @@ interface SoundView {
     getLoop(): boolean;
     setGain(gain: number): void;
 }
-interface Player {
+interface QueueControls {
     play(options?: PlayOptions): Promise<SoundView | null>;
     pause(): Promise<SoundView | null>;
     stop(): Promise<SoundView | null>;
@@ -140,13 +142,51 @@ interface Player {
     resetQueue(): Promise<void>;
     getQueue(): readonly SoundView[];
     getCurrentSound(): SoundView | null;
+    setLoopQueue(loopQueue: boolean): void;
+    getLoopQueue(): boolean;
+}
+type ChannelKind = typeof CHANNEL_KIND_QUEUE;
+interface ChannelBase {
+    readonly name: string;
+    readonly kind: ChannelKind;
     setVolume(volume: number): Promise<number>;
     getVolume(): number;
     mute(): Promise<void>;
     unMute(): Promise<void>;
     isMuted(): boolean;
-    setLoopQueue(loopQueue: boolean): void;
-    getLoopQueue(): boolean;
+    isPlaying(): boolean;
+}
+interface QueueChannel extends QueueControls, ChannelBase {
+    readonly kind: typeof CHANNEL_KIND_QUEUE;
+}
+type Channel = QueueChannel;
+interface QueueChannelOptions {
+    name: string;
+    loadPlayerMode?: PlayerMode;
+    volume?: number;
+    loopQueue?: boolean;
+    soundsBaseUrl?: string;
+    playingProgressIntervalTime?: number;
+    playNextOnEnded?: boolean;
+    stopOnReset?: boolean;
+    crossOrigin?: CrossOrigin;
+    addAudioElementsToDom?: boolean;
+    onVolumeChange?: OnVolumeChangeCallback;
+    onCurrentSoundChange?: OnCurrentSoundChangeCallback;
+    onQueueChange?: OnQueueChangeCallback;
+}
+interface Player extends QueueControls {
+    setVolume(volume: number): Promise<number>;
+    getVolume(): number;
+    mute(): Promise<void>;
+    unMute(): Promise<void>;
+    isMuted(): boolean;
+    addQueueChannel(options: QueueChannelOptions): QueueChannel;
+    getChannel(): QueueChannel;
+    getChannel(name: string): Channel | null;
+    getChannels(): readonly Channel[];
+    removeChannel(name: string): Promise<void>;
+    stopAll(): Promise<void>;
     setVisibilityWatch(visibilityWatch: boolean): void;
     getVisibilityWatch(): boolean;
     setVisibilityHiddenAction(action: VisibilityHiddenAction): void;
@@ -159,5 +199,5 @@ interface Player {
 declare function createPlayer(options?: PlayerOptions): Player;
 declare function isSupported(loadPlayerMode?: PlayerMode): boolean;
 
-export { AFTER_LOADING_PLAY, AFTER_LOADING_SEEK, PLAYER_MODE_AJAX, PLAYER_MODE_AUDIO, PLAYER_MODE_FETCH, PLAY_SOUND_FIRST, PLAY_SOUND_LAST, PLAY_SOUND_NEXT, PLAY_SOUND_PREVIOUS, PlayerError, SOUND_STATE_LOADING, SOUND_STATE_PAUSED, SOUND_STATE_PLAYING, SOUND_STATE_SEEKING, SOUND_STATE_STOPPED, VISIBILITY_HIDDEN_ACTION_MUTE, VISIBILITY_HIDDEN_ACTION_PAUSE, WHERE_IN_QUEUE_AT_END, WHERE_IN_QUEUE_AT_START, createPlayer, isSupported };
-export type { AfterLoadingAction, CrossOrigin, OnCurrentSoundChangeCallback, OnEndedCallback, OnErrorCallback, OnLoadingCallback, OnPausedCallback, OnPlayingCallback, OnQueueChangeCallback, OnResumedCallback, OnSeekingCallback, OnStartedCallback, OnStoppedCallback, OnVolumeChangeCallback, PlayOptions, Player, PlayerErrorCode, PlayerMode, PlayerOptions, SoundAttributes, SoundId, SoundSource, SoundState, SoundView, SoundsQueueOptions, VisibilityHiddenAction, WhereInQueue, WhichSound };
+export { AFTER_LOADING_PLAY, AFTER_LOADING_SEEK, CHANNEL_KIND_QUEUE, DEFAULT_CHANNEL, PLAYER_MODE_AJAX, PLAYER_MODE_AUDIO, PLAYER_MODE_FETCH, PLAY_SOUND_FIRST, PLAY_SOUND_LAST, PLAY_SOUND_NEXT, PLAY_SOUND_PREVIOUS, PlayerError, SOUND_STATE_LOADING, SOUND_STATE_PAUSED, SOUND_STATE_PLAYING, SOUND_STATE_SEEKING, SOUND_STATE_STOPPED, VISIBILITY_HIDDEN_ACTION_MUTE, VISIBILITY_HIDDEN_ACTION_PAUSE, WHERE_IN_QUEUE_AT_END, WHERE_IN_QUEUE_AT_START, createPlayer, isSupported };
+export type { AfterLoadingAction, Channel, ChannelBase, ChannelKind, CrossOrigin, OnCurrentSoundChangeCallback, OnEndedCallback, OnErrorCallback, OnLoadingCallback, OnPausedCallback, OnPlayingCallback, OnQueueChangeCallback, OnResumedCallback, OnSeekingCallback, OnStartedCallback, OnStoppedCallback, OnVolumeChangeCallback, PlayOptions, Player, PlayerErrorCode, PlayerMode, PlayerOptions, QueueChannel, QueueChannelOptions, QueueControls, SoundAttributes, SoundId, SoundSource, SoundState, SoundView, SoundsQueueOptions, VisibilityHiddenAction, WhereInQueue, WhichSound };
