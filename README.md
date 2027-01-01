@@ -25,14 +25,14 @@ What it does:
 
 To get started, try the [demo page](https://chrisweb.github.io/web-audio-api-player/), read the [quick start](#quick-start) and the [guide to building a simple audio player UI](#guide-to-building-a-simple-audio-player-ui), or go straight to the [player options](#player-options) and [functions](#player-functions). The [simple player example](examples/simple-player) in this repository is a complete player with a UI.
 
-If you found a bug or want a new feature, please open an issue on the [issues page](https://github.com/chrisweb/web-audio-api-player/issues), for questions there is the [discussions page](https://github.com/chrisweb/web-audio-api-player/discussions). Contributions are welcome, also to the documentation: the [TODOs](#todos-ideas-for-future-improvements) list ideas, the ["contributing" section](#contributing-prs-welcome) explains how to start.
+If you found a bug or want a new feature, please open an issue on the [issues page](https://github.com/chrisweb/web-audio-api-player/issues), for questions there is the [discussions page](https://github.com/chrisweb/web-audio-api-player/discussions). Contributions are welcome, also to the documentation: the [TODOs](#todos-ideas-for-future-improvements) list ideas, the [CONTRIBUTING.md](CONTRIBUTING.md) guide explains how to start.
 
 ### Contents
 
 * [demo](#demo), [installation](#installation), [quick start](#quick-start), [examples](#examples)
 * documentation: [guide to building a simple audio player UI](#guide-to-building-a-simple-audio-player-ui), [player options](#player-options), [player functions](#player-functions), [channels](#channels), [sounds channels](#sounds-channels), [crossfade](#crossfade), [no click on pause and resume](#no-click-on-pause-and-resume-experimental), [sound attributes](#sound-attributes), [sounds](#sounds), [errors](#errors)
 * the browser: [locked audio (autoplay and mobile)](#locked-audio-autoplay-and-mobile), [the silent switch of iOS](#the-silent-switch-of-ios), [player modes explained](#player-modes-explained), [browser support](#browser-support), [advanced usage](#advanced-usage)
-* the project: [development](#development-build), [tests](#development-tests), [changelog](#changelog), [contributing](#contributing-prs-welcome), [TODOs](#todos-ideas-for-future-improvements)
+* the project: [development](#development), [changelog](#changelog), [bug reports, ideas and contributing](#bug-reports-ideas-and-contributing), [TODOs](#todos-ideas-for-future-improvements)
 
 ### Demo
 
@@ -699,101 +699,32 @@ every type of the API can be imported, for example `Player`, `PlayerOptions`, `P
 * [MDN webaudio examples repository on github](https://github.com/mdn/webaudio-examples/)
 * Support tables for audio features, [caniuse: web audio API / audio element / formats ...](https://caniuse.com/#search=audio)  
 
-## development: build
+## development
 
-install the latest nodejs (if you haven't already) [nodejs](https://nodejs.org)  
+The tests use the [test runner of Node.js](https://nodejs.org/api/test.html): unit tests that run every part of the player in Node.js with a simulated browser, and browser tests that use the player in real browsers with [Playwright](https://playwright.dev) (install them once with `npx playwright install chromium firefox`):
 
-install or update to the latest git version [git scm downloads](https://git-scm.com/downloads) (During installation at the step "choosing the default editor used by Git", if like me you are using visual studio code you might want to chose the new option "use visual studio code as Git's default editor") (also if like me you are on windows, at the step "adjusting your PATH environment", ensure the second radio button option is selected "git from the line and also from 3rd-party software" to ensure git is added to the windows PATH, which will allow you to use git with any command line tool like windows powershell for example)  
+* `npm run build`: builds `dist/` (it is part of the repository, the CI checks that it matches the source)
+* `npm test`: builds the player, checks the types, runs the unit tests with the coverage (which has to be 100%) and the browser tests in Chromium
+* `npm run lint`: ESLint, warnings fail it too
+* `npm run test-demo` and `npm run test-example`: the tests of the demo page and of the simple player example
 
-git clone this repository to get a local copy  
-
-`git clone git@github.com:chrisweb/web-audio-api-player.git`
-
-open your favorite command line tool and go to the root directory of this repository  
-
-update npm to latest version  
-
-`npm install npm@latest -g`
-
-install the dependencies  
-
-`npm i`
-
-to build the distributions  
-
-`npm run build`
-
-in development you can use watch to rebuild every time you edit a typescript file  
-
-## development: watch
-
-`npm run watch`
-
-## development: linting
-
-to lint the code (the player, the tests and the examples)  
-
-`npm run lint`
-
-## development: tests
-
-there are two kinds of tests, both use the test runner of nodejs (node:test): unit tests that test every part of the player in nodejs (with a simulated browser), and browser tests that use the player in real browsers, using [Playwright](https://playwright.dev), install the browsers once:  
-
-`npx playwright install chromium firefox`
-
-to build the player, type check it, run the unit tests (they must cover all of the code) and the browser tests (in chromium):  
-
-`npm test`
-
-to run only the unit tests (without and with the coverage report):  
-
-`npm run test-unit`  
-`npm run test-coverage`
-
-to run the browser tests in other browsers, set **PLAYWRIGHT_BROWSERS** to a comma separated list of browsers (chromium, firefox, webkit), for example in a bash shell:  
-
-`PLAYWRIGHT_BROWSERS=chromium,firefox npm run test-browser`
-
-Note: firefox needs a computer with an audio output device, and Playwright's webkit for Windows has no Web Audio API (the player can't run in it)
-
-the simple player example has its own test, it builds the example, starts its server and uses the player UI in all three player modes:  
-
-`npm run example-install` (only once)  
-`npm run test-example`
-
-the demo page (examples/demo) has its own test too, it builds the page and uses it in a browser with a local server:  
-
-`npm run test-demo`
-
-to run a single test, use its name:  
-
-`node --test --test-name-pattern="seek while paused" "test/browser/*.test.js"`
+The [CONTRIBUTING.md](CONTRIBUTING.md) guide explains the rest: the setup, the browser tests in Firefox, a single test, the browser support check.
 
 ## Changelog
 
 check out the [releases page](https://github.com/chrisweb/web-audio-api-player/releases) on github, for the changes from version 5 to version 6 read the [migration guide](MIGRATION.md)
 
-## contributing (PRs welcome)
+## bug reports, ideas and contributing
 
-if you wish to contribute to this project, please first open a [ticket in the github issues page of this project](https://github.com/chrisweb/web-audio-api-player/issues) and explain briefly what fix or improvement you want to provide (remember the github ticket number you will need it for the commit message later on), if you want to help but are not sure what would be useful then check out the [todos list](#todos-ideas-for-future-improvements)
+If you find a bug, please open an issue with the ["Bug report"](https://github.com/chrisweb/web-audio-api-player/issues/new/choose) template: the version, the player mode, the browser and the device, and the code help the most (try it on the [demo page](https://chrisweb.github.io/web-audio-api-player/) too). For an idea there is the ["Feature request"](https://github.com/chrisweb/web-audio-api-player/issues/new/choose) template, and questions go to the [discussions page](https://github.com/chrisweb/web-audio-api-player/discussions).
 
-go the [github page of this project](https://github.com/chrisweb/web-audio-api-player) and hit the fork button  
-
-follow the instructions in the previous section ["development: build"](#development-build), but instead of cloning this projects repository, clone **your own fork** of the project to get a local copy that you can edit in your IDE (VSCode)  
-
-`git clone https://github.com/YOUR_GITHUB_USER/web-audio-api-player.git`
-
-when you are done coding, run the linting (`npm run lint`) and the tests (`npm test`, see ["development: tests"](#development-tests)), then commit your local changes (if your commit is related to a ticket start your commit message with the "#TICKER_NUMBER", this will "link" the commit to the ticket)  
-
-`git commit -m "#TICKER_NUMBER commit message"`
-
-now go to the github page of your fork and hit the pull request button  
+Pull requests are welcome 😉, to get started check out the [CONTRIBUTING.md](CONTRIBUTING.md) guide.
 
 ## TODOs (ideas for future improvements)
 
 the ideas for the player live in the issues, one issue per idea, so that each one can be discussed: see the open issues labelled [enhancement](https://github.com/chrisweb/web-audio-api-player/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement) and [feature request](https://github.com/chrisweb/web-audio-api-player/issues?q=is%3Aissue+is%3Aopen+label%3A%22feature+request%22), for example a [shuffle mode](https://github.com/chrisweb/web-audio-api-player/issues/46), [stereo panning](https://github.com/chrisweb/web-audio-api-player/issues/47), [more examples](https://github.com/chrisweb/web-audio-api-player/issues/48) and [what comes after the channels](https://github.com/chrisweb/web-audio-api-player/issues/45)
 
-if you want to help 😊 pick one, say in the issue that you work on it, and read the ["contributing"](#contributing-prs-welcome) chapter first; for an idea that isn't there yet, open an issue
+if you want to help 😊 pick one, say in the issue that you work on it, and read the [CONTRIBUTING.md](CONTRIBUTING.md) guide first; for an idea that isn't there yet, open an issue
 
 ## notes about problems I encountered during development
 

@@ -1,0 +1,77 @@
+name: 🐛 Bug report
+description: Something in the player doesn't work as the README says
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time! Two things help a lot: try it on the [demo page](https://chrisweb.github.io/web-audio-api-player/) (it runs the latest beta, with every player mode), and give the smallest code that shows the problem.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The version of web-audio-api-player (`npm ls web-audio-api-player`)
+      placeholder: 6.0.0-beta.8
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Player mode
+      description: The `loadPlayerMode` option (the default is `PLAYER_MODE_AUDIO`)
+      options:
+        - PLAYER_MODE_AUDIO (the default)
+        - PLAYER_MODE_AJAX
+        - PLAYER_MODE_FETCH
+        - all of them
+        - I don't know
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and device
+      description: The browser and its version, the operating system, and the device for a phone or a tablet
+      placeholder: Safari 18.2 on an iPhone 15, iOS 18.2
+    validations:
+      required: true
+  - type: dropdown
+    id: demo
+    attributes:
+      label: Does it happen on the demo page too?
+      options:
+        - "yes"
+        - "no"
+        - I didn't try
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happens
+      description: What you see or hear, and when (always, sometimes, after a pause, on the second song, ...)
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: Code to reproduce it
+      description: The options of `createPlayer()`, the sounds you add and the calls, as short as it gets
+      render: ts
+  - type: textarea
+    id: console
+    attributes:
+      label: Errors
+      description: What the console of the browser shows (a `PlayerError` has a `code`), and failed requests in the Network tab
+      render: shell
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else
+      description: A screenshot or a short recording, the format of the sounds (mp3, ogg, ...), headphones, the silent switch of an iPhone, a Content-Security-Policy on the page, ...
