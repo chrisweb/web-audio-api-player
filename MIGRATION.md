@@ -151,7 +151,7 @@ in version 5 the `visibilityWatch` option had no effect unless you also called `
 - the default volume (80) is applied when no volume is saved (version 5 played at 100% while reporting 80)
 - of several playable sources the first one wins, unless another is `isPreferred` (version 5 took the last one)
 - `resetQueue()` with `stopOnReset: false` keeps the playing sound, as the only sound of the new queue
-- in audio mode a channel has two audio elements: `loadSound()` of another sound while one plays lets it play on, a third sound takes the element of a sound that doesn't play (with `onStopped` if it was playing)
+- in audio mode a channel has up to two audio elements: `loadSound()` of another sound while one plays lets it play on, a third sound takes the element of a sound that doesn't play (with `onStopped` if it was playing); a playlist without crossfades and preloads plays in one element as before. A crossfade or a preload in audio mode needs `media-src data:` in a Content-Security-Policy (the second element gets unlocked with a moment of silence on iOS)
 - a load that is still running gets cancelled when the sound gets stopped or another one plays (ajax and fetch mode)
 - `getAudioContext()` can return a suspended context before the first user interaction
 - `disconnect()` also removes the listeners on the page, calling it twice is fine, afterwards the functions that act reject or throw a `disconnected` error (the getters keep answering)

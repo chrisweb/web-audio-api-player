@@ -77,18 +77,18 @@ export function createAudioElementMode(graph: ChannelGraph, environment: Pick<En
 
     const slotOf = (sound: SoundRecord): Slot | undefined => slots.find((slot) => slot.holder === sound)
 
-    // the slot a sound that has none gets: a free one, else the one of a sound the channel
-    // doesn't keep, of those first the one of a sound that doesn't play, else the one that
-    // started longest ago (when the channel keeps both: the same without keep)
+    // the slot a sound that has none gets: the one of a sound the channel doesn't keep and that
+    // doesn't play (a playlist stays in one element, like with one element: the second one only
+    // plays in a crossfade or holds a preload), else a free one, else the one of a sound the
+    // channel doesn't keep, else the one that doesn't play, else the one that started longest ago
     const slotFor = (keep: readonly SoundRecord[]): Slot => {
         const byAge = [...slots].sort((a, b) => a.lastUsed - b.lastUsed)
-        const free = byAge.find((slot) => slot.holder === null)
-        if (free !== undefined) {
-            return free
-        }
-        const candidates = byAge.filter((slot) => !keep.includes(slot.holder as SoundRecord))
+        const candidates = byAge.filter((slot) => slot.holder !== null && !keep.includes(slot.holder))
         const choices = candidates.length > 0 ? candidates : byAge
-        return choices.find((slot) => slot.playingSound === null) ?? choices[0] as Slot
+        return candidates.find((slot) => slot.playingSound === null)
+            ?? byAge.find((slot) => slot.holder === null)
+            ?? choices.find((slot) => slot.playingSound === null)
+            ?? choices[0] as Slot
     }
 
     // only the connection to this sound, the source node belongs to the slot
@@ -311,8 +311,12 @@ export function createAudioElementMode(graph: ChannelGraph, environment: Pick<En
             }
         },
         // synchronous: called during the user interaction
-        unlock: () => {
-            for (const slot of slots) {
+        // the first element gets created (its first load, in the first user interaction, unlocks
+        // it); the second one only when the channel can need it, warmed: a data: URL of silence
+        // when it has no sound (a Content-Security-Policy needs media-src data: for it)
+        unlock: (both) => {
+            elementOf(slots[0] as Slot)
+            for (const slot of both ? slots.slice(1) : []) {
                 const element = elementOf(slot)
                 if (!slot.warmed) {
                     slot.warmed = true

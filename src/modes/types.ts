@@ -27,7 +27,8 @@ export interface PlaybackMode {
     getPosition(sound: SoundRecord): number
     // applies the sound's loop and gain to what is playing
     applySettings(sound: SoundRecord): void
-    // called during a user interaction (mobile browsers)
-    unlock?(): void
+    // called during a user interaction (mobile browsers); both: the audio mode's second element
+    // too (a crossfade or a preload can need it)
+    unlock?(both: boolean): void
     dispose(): void
 }
