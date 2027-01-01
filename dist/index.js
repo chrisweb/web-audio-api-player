@@ -2830,7 +2830,7 @@ const DEFAULT_OPTIONS = {
     playNextOnEnded: true,
     stopOnReset: true,
     fade: 0,
-    declickTime: 25,
+    declickTime: 0,
     visibilityWatch: false,
     visibilityHiddenAction: VISIBILITY_HIDDEN_ACTION_PAUSE,
     unlockAudioOnFirstUserInteraction: false,

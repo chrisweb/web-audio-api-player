@@ -16,7 +16,7 @@ What it does:
 * **channels**: music, ambient loops and voices play at the same time, each with its own queue and volume under the master volume
 * **sounds channels** for effects: sounds that overlap, fire and forget, with a limit per sound
 * **crossfade** between songs with equal power curves, that turn around when the listener goes back
-* **no click** on pause, resume, seek and a switch to the next song: a short fade (experimental)
+* **no click** on pause, resume, seek and a switch to the next song: a short fade you can turn on (experimental)
 * the things browsers make hard: audio that stays locked until the first click, the silent switch of iPhones, pages that get hidden, unlocking on mobile
 * its types included, no dependencies, it runs in browsers back to Chrome 71 and Safari 12.1 (iOS 12.2)
 
@@ -314,7 +314,7 @@ await player.disconnect()
 * `playingProgressIntervalTime`: [number] (default: 200) the interval in milliseconds at which the player should trigger a sounds `onPlaying` callback which will tell you the playing progress in percent, this value is a minimum value because the player uses the [requestAnimationFrame](https://developer.mozilla.org/en-US/docs/Web/API/window/requestAnimationFrame) internally, meaning that if the browser is very busy it might take a bit longer than the defined interval time before the progress value is being reported, this helps to prevent that your UI uses resources that are needed more urgently somewhere else
 * `playNextOnEnded`: [boolean] (default: true) when a sound or song finishes playing should the player play the next sound that is in the queue or just stop playing
 * `fade`: [number] (default: 0) the crossfade in milliseconds of `play()`, `next()`, `previous()`, `first()` and `last()` when they don't get a fade of their own, see ["crossfade"](#crossfade)
-* `declickTime`: [number] (default: 25) **experimental**, a short fade in milliseconds against the click of a sound that stops or starts in the middle of its wave: `pause()`, `stop()`, a start or resume, a seek while the sound plays and a switch to another sound without a crossfade take it, `0` turns it off, see ["no click on pause and resume"](#no-click-on-pause-and-resume-experimental)
+* `declickTime`: [number] (default: 0, off) **experimental**, a short fade in milliseconds against the click of a sound that stops or starts in the middle of its wave, `25` for example: `pause()`, `stop()`, a start or resume, a seek while the sound plays and a switch to another sound without a crossfade take it, see ["no click on pause and resume"](#no-click-on-pause-and-resume-experimental)
 * `stopOnReset`: [boolean] (default: true) when the queue gets reset (`resetQueue()`) and a sound is currently being played, should the player stop it, or continue playing it as the only sound of the new queue
 * `visibilityWatch`: [boolean] (default: false) if a sound is playing and the page gets hidden (the browser tab goes to the background, the phone gets locked), the sound gets paused or muted (depending on `visibilityHiddenAction`), and played or unmuted again when the page becomes visible, uses the [Page Visibility API](https://developer.mozilla.org/en-US/docs/Web/API/Page_Visibility_API). When your app plays, pauses, stops, mutes or unmutes while the page is hidden, the player doesn't undo that when the page shows again
 * `visibilityHiddenAction`: (default: `VISIBILITY_HIDDEN_ACTION_PAUSE`) what happens when the page gets hidden, `VISIBILITY_HIDDEN_ACTION_PAUSE` pauses the sound, `VISIBILITY_HIDDEN_ACTION_MUTE` lets it play muted
@@ -507,7 +507,12 @@ In `PLAYER_MODE_AUDIO` the two sounds play in two audio elements, in ajax and fe
 
 ### no click on pause and resume (experimental)
 
-A sound that stops or starts in the middle of its wave jumps from one sample to the next: you hear a small click. Queue channels fade over the `declickTime` option instead (25 ms by default, too short to hear as a fade), in every player mode:
+A sound that stops or starts in the middle of its wave jumps from one sample to the next: you hear a small click. With the `declickTime` option, queue channels fade over that time instead, in every player mode. It is off by default; 25 ms is too short to hear as a fade:
+
+```ts
+const player = createPlayer({ declickTime: 25 })
+```
+
 
 * `pause()` and `stop()` fade the sound out first, then it pauses or stops
 * every start and resume fades in; in `PLAYER_MODE_AUDIO` the fade in waits until the sound of the audio element arrives (in Firefox it comes some 20 ms after the element's `play()` resolved)
@@ -516,9 +521,9 @@ A sound that stops or starts in the middle of its wave jumps from one sample to 
 * a `fade` of your own wins (`pause({ fade: 1500 })`), `pause({ fade: 0 })` still takes the short fade
 * a `play()` during the short fade of a `stop()` waits for it and plays the sound again from the start, as without the fade (`stop()` then `play()` starts over); during the one of a `pause()` the sound simply plays on
 
-Browsers render audio ahead in blocks of some 10 ms, so a fade starts about 30 ms after the call and the sound pauses or stops about 30 ms after the fade ended: a `pause()` takes effect (its state, `onPaused`, the promise) about 85 ms after the call instead of at once. `declickTime: 0` turns it off for the player's default channel and the queue channels that don't set their own (`addQueueChannel({ name, declickTime })`). Sounds channels don't declick: an effect starts at once, with the attack it has. `resetQueue()` and `disconnect()` stop at once.
+Browsers render audio ahead in blocks of some 10 ms, so a fade starts about 30 ms after the call and the sound pauses or stops about 30 ms after the fade ended: a `pause()` takes effect (its state, `onPaused`, the promise) about 85 ms after the call instead of at once. The option of the player is the one of its default channel and of the queue channels that don't set their own (`addQueueChannel({ name, declickTime })`). Sounds channels don't declick: an effect starts at once, with the attack it has. `resetQueue()` and `disconnect()` stop at once.
 
-This is experimental: its default and how it works can still change in a 6.x release. If you hear a click, or a fade you don't want, tell us in an [issue](https://github.com/chrisweb/web-audio-api-player/issues).
+This is experimental: how it works can still change in a 6.x release. If you hear a click, or a fade you don't want, tell us in an [issue](https://github.com/chrisweb/web-audio-api-player/issues).
 
 ### sound attributes
 
