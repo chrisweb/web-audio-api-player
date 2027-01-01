@@ -643,9 +643,30 @@ You can inject your own using the `audioContext` [player option](#player-options
 
 This is especially useful if you want to add your own nodes to the AudioGraph (audio routing graph). For example you may want to add an [AnalyserNode](https://developer.mozilla.org/en-US/docs/Web/API/AnalyserNode) or a pannerNode, delayNode or any other node that is available in the web audio API.
 
+#### Play a file the user picked
+
+in ajax or fetch mode the player decodes an `arrayBuffer` you give it, for example a file from an `<input type="file">`:
+
+```ts
+import { createPlayer, PLAYER_MODE_FETCH } from 'web-audio-api-player'
+
+const player = createPlayer({ loadPlayerMode: PLAYER_MODE_FETCH })
+const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+
+fileInput.addEventListener('change', async () => {
+    const file = fileInput.files?.[0]
+    if (file !== undefined) {
+        const sound = player.addSoundToQueue({ soundAttributes: { arrayBuffer: await file.arrayBuffer() } })
+        await player.play({ whichSound: sound.id })
+    }
+})
+```
+
+the same way you can play a sound you cached yourself (the [Cache API](https://developer.mozilla.org/en-US/docs/Web/API/Cache), IndexedDB, ...), or give a decoded `audioBuffer`
+
 #### types
 
-every type of the API can be imported, for example `Player`, `PlayerOptions`, `PlayOptions`, `SoundAttributes`, `SoundSource`, `SoundView`, `SoundsQueueOptions`, `SoundId`, `SoundState`, `PlayerMode`, `WhereInQueue`, `WhichSound`, `AfterLoadingAction`, `VisibilityHiddenAction`, `CrossOrigin`, `PlayerErrorCode` and the callback types (`OnPlayingCallback`, `OnErrorCallback`, ...)
+every type of the API can be imported, for example `Player`, `PlayerOptions`, `PlayOptions`, `SoundAttributes`, `SoundSource`, `SoundView`, `SoundsQueueOptions`, `SoundId`, `SoundState`, `PlayerMode`, `WhereInQueue`, `WhichSound`, `AfterLoadingAction`, `VisibilityHiddenAction`, `CrossOrigin`, `PlayerErrorCode`, the channel types (`QueueChannel`, `SoundsChannel`, `ChannelSound`, `SoundPlay`, `FadeOptions`, ...) and the callback types (`OnPlayingCallback`, `OnErrorCallback`, ...)
 
 ## read more
 
@@ -748,37 +769,9 @@ now go to the github page of your fork and hit the pull request button
 
 ## TODOs (ideas for future improvements)
 
-things I intend to add some day or if you want to help but are not sure what to do, check out this list and just pick one idea you like or that would you think is most useful
+the ideas for the player live in the issues, one issue per idea, so that each one can be discussed: see the open issues labelled [enhancement](https://github.com/chrisweb/web-audio-api-player/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement) and [feature request](https://github.com/chrisweb/web-audio-api-player/issues?q=is%3Aissue+is%3Aopen+label%3A%22feature+request%22), for example a [shuffle mode](https://github.com/chrisweb/web-audio-api-player/issues/46), [stereo panning](https://github.com/chrisweb/web-audio-api-player/issues/47), [more examples](https://github.com/chrisweb/web-audio-api-player/issues/48) and [what comes after the channels](https://github.com/chrisweb/web-audio-api-player/issues/45)
 
-if you are interested in helping out 😊 by working on one of the following TODOs, please start by reading the ["contributing"](#contributing-prs-welcome) chapter above
-
-* add an option to the sound to allow setting a custom media element for audio mode!? similar to arraybuffer and soundbuffer for ajax mode
-* channels inside channels (an "effects" volume over the weapons and the footsteps of a game), lowering the music while a voice plays (ducking), a crossfade at the natural end of a song (without a gap), see [issue #37](https://github.com/chrisweb/web-audio-api-player/issues/37)
-* add onDurationChange / onLoopChange callbacks to song(s)!?
-* add a shuffle songs feature, I thought about adding a PLAY_SHUFFLE(D) option for the play() function but then only the first song would be a random pick, so the player itself needs a shuffle mode which also shuffles the next songs, you need to be able to turn it on / off at any time
-* add an example where dev custom audiocontext gets connected to an [AnalyserNode](https://developer.mozilla.org/en-US/docs/Web/API/AnalyserNode) or oscilator node and then passed to player (to which we then connect the song gainnode and then connect that audiocontext to the destination)
-* add (stereo) panning (maybe add an example of how to do it by injecting an audiocontext that has the panningnode attached already) [MDN: StereoPannerNode](https://developer.mozilla.org/en-US/docs/Web/API/StereoPannerNode)
-* use service worker to cache ajax requests when the player mode is ajax (audio buffer) [MDN: Service Worker API](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API)
-* for volume (gain) allow values beyond 0 to 1 to amplify wave or invert it?
-* add improve UI style of the "simple" example(s) (or any new example) and then add a screenshot of it to the readme to show what can be achieved
-* opt in feature to use the browser notification system to alert which song is being played (?)
-* option to preload the first song or more songs, would have to work for both player modes, would be most beneficial for ajax mode as song(s) can only play when fully loaded, need to check if preloading ArrayBuffers (or the already decoded audio buffer instead of array buffer) can be saved into indexeddb (the first song, maybe also the next song, or reuse the buffer (array) of the current song if loop is active), eventually it would be best to let the developer set the amount of preloaded ArrayBuffers he wants to store, but then I would also need a mechanism to remove them from "cache" at some point, maybe clear cache by least used or by date, maybe do such preloading work using this browser feature: ["requestidlecallback"](https://developer.mozilla.org/en-US/docs/Web/API/Window/requestIdleCallback) (when available)
-* cache songs for offline mode? indexeddb is probably not very big (save directly to the filesystem?), check if it is doable, because saving a playlist of songs might exhaust the free space the browser has (depending on the playlist size), maybe using a service worker to make such an operation in the background?
-* Keep an eye on this ticket, if tracking errors via reporting API gets implemented some day it would be nice to use that new feature
-* use web workers, especially for the decoding of the ArrayBuffer into an AudioBuffer, to not block the main thread while decoding?
-* create a react example (vite server?)
-* create a vue.js example
-* create an example using the (browser) fileReader, something like:
-
-```javascript
-const fileInput = document.querySelector('input[type="file"]')
-fileInput.addEventListener('change', async () => {
-    // ajax or fetch mode: the player decodes the file
-    const arrayBuffer = await fileInput.files[0].arrayBuffer()
-    const sound = player.addSoundToQueue({ soundAttributes: { arrayBuffer } })
-    await player.play({ whichSound: sound.id })
-})
-```
+if you want to help 😊 pick one, say in the issue that you work on it, and read the ["contributing"](#contributing-prs-welcome) chapter first; for an idea that isn't there yet, open an issue
 
 ## notes about problems I encountered during development
 
