@@ -7,6 +7,14 @@ export function installPageHelpers() {
 
     // in audio mode play() resolves before playback starts (it waits for canplaythrough),
     // so tests wait for the playing state before they measure time
+    // until the condition holds (the audio output can take over a second to start: Firefox on CI)
+    window.waitFor = async (condition, timeout = 3000) => {
+        const start = performance.now()
+        while (!condition() && performance.now() - start < timeout) {
+            await window.sleep(5)
+        }
+    }
+
     window.waitPlaying = async (sound, timeout = 3000) => {
         const start = performance.now()
         while (sound.state !== 'sound_state_playing' && performance.now() - start < timeout) {

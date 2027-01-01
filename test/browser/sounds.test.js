@@ -38,9 +38,10 @@ for (const browserName of browserNames()) {
                         const step = effects.addSound({ id: 'step', source: { url: wavUrl(2), codec: 'wav' }, maxPlays: 2 })
                         await effects.loadSound(step)
                         const first = effects.play(step)
-                        await sleep(100)
+                        // (starting the audio output can take a while)
+                        await waitFor(() => window.__running.size === 1)
                         const second = effects.play('step')
-                        await sleep(200)
+                        await waitFor(() => window.__running.size === 2)
                         const two = { running: window.__running.size, playing: step.playing, isPlaying: effects.isPlaying() }
                         const third = effects.play(step)
                         await sleep(200)

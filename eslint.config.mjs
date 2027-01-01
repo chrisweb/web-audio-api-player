@@ -68,6 +68,7 @@ export default defineConfig([
                 ...globals.browser,
                 sleep: 'readonly',
                 waitPlaying: 'readonly',
+                waitFor: 'readonly',
                 makeWav: 'readonly',
                 wavUrl: 'readonly',
                 hide: 'readonly',
