@@ -1,0 +1,37 @@
+name: 📑 Feature request
+description: An idea for the player, something it could do
+labels: ["feature request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks! Maybe the idea is already there: check the open issues labelled [enhancement](https://github.com/chrisweb/web-audio-api-player/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement) and [feature request](https://github.com/chrisweb/web-audio-api-player/issues?q=is%3Aissue+is%3Aopen+label%3A%22feature+request%22), and add what you need there.
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to do?
+      description: The use case, what your app or game needs (the why helps more than a solution)
+    validations:
+      required: true
+  - type: textarea
+    id: api
+    attributes:
+      label: How could it look?
+      description: "An option, a function, a callback: how your code would use it"
+      render: ts
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you do it today?
+      description: A workaround, or why there is none
+  - type: textarea
+    id: elsewhere
+    attributes:
+      label: Elsewhere
+      description: Another library or product that does it (howler.js, Tone.js, a game engine, a music app, ...), with a link
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contributing
+      options:
+        - label: I would like to work on it (see [CONTRIBUTING.md](https://github.com/chrisweb/web-audio-api-player/blob/beta/CONTRIBUTING.md))

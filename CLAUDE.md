@@ -20,6 +20,7 @@ UI-agnostic audio player library for the browser (TypeScript, ESM, no runtime de
 - `npm run demo-playlist -- <folder>`: re-encodes the demo's songs from their originals (chris.lu's `public/assets/music`), computes their peaks, writes `examples/demo/playlist.js` and `CREDITS.txt` (needs ffmpeg)
 - a single test: `node --test --test-name-pattern="seek while paused" "test/browser/*.test.js"` (unit: `node --test --test-name-pattern="..." test/unit/player/playback.test.ts`)
 - Playwright browsers: `npx playwright install chromium firefox` (once, and after updating `playwright`)
+- `CONTRIBUTING.md` is the guide for contributors (setup, commands, tests, the branch and PR rules), the README has a short development chapter that points to it: keep both in step when a command changes. Issues come through the forms in `.github/ISSUE_TEMPLATE/` (`bug_report.yml`, `feature_request.yml`; `config.yml` links questions to the discussions)
 - Firefox too: `PLAYWRIGHT_BROWSERS=chromium,firefox npm run test-browser` (bash syntax)
 
 ### Updating dependencies
@@ -120,7 +121,7 @@ Every release follows these steps:
 2. Work on a ticket branch, never directly on `main`. Branch names are descriptive snake_case (`tests_ci_and_bug_fixes`), commit messages start with the ticket number (`#4 add tests`).
 3. Merge into `main` only when everything is fully tested, for a stable release. For a beta release, merge into the `beta` branch.
 4. The user publishes the releases on npm manually: never run `npm publish`.
-5. After a release, publish a release note on GitHub with its releases tool (`gh release create`). The stable release also moves the demo page to `main` (`demo.yml`, the `github-pages` environment) and the install command on the page and in the README from `@beta` to the plain package.
+5. After a release, publish a release note on GitHub with its releases tool (`gh release create`). The stable release also moves the demo page to `main` (`demo.yml`, the `github-pages` environment) and the install command on the page and in the README from `@beta` to the plain package, and the `beta` links of the issue forms (`.github/ISSUE_TEMPLATE/`) to `main` (GitHub reads the forms from the default branch, `main`: they show from the stable release on).
 6. When the stable release is done, mark the ticket as resolved, with a reference to the PR (closes PR #XY).
 
 In the PR description, refer to the ticket with `refs #N`, not `closes #N`: GitHub closes a ticket as soon as a PR with `closes #N` gets merged into `main`, which is before the release is done.
