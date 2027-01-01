@@ -503,27 +503,74 @@ await player.pause({ fade: 1500 })
 * the last call wins, also while the new sound still loads (the old one plays on until the new one starts)
 * the next sound that plays on its own at the end of a sound (`playNextOnEnded`) doesn't fade
 
+A fade starts about 30 ms after the call, and a `pause({ fade })` or `stop({ fade })` takes effect about 30 ms after the fade ended: browsers render audio ahead in blocks, see ["when it takes effect"](#when-it-takes-effect).
+
 In `PLAYER_MODE_AUDIO` the two sounds play in two audio elements, in ajax and fetch mode both are decoded (a crossfade to a sound that isn't loaded yet starts once it is). On iOS the second audio element has to be unlocked during a click: once a channel can crossfade (its `fade` option, or a `play()` with a fade) the player unlocks it in the next click with a moment of silence, a `data:` URL. If your page has a Content-Security-Policy, it needs `media-src data:` for it (the same goes for a song loaded while another one plays).
 
 ### no click on pause and resume (experimental)
 
-A sound that stops or starts in the middle of its wave jumps from one sample to the next: you hear a small click. With the `declickTime` option, queue channels fade over that time instead, in every player mode. It is off by default; 25 ms is too short to hear as a fade:
+> [!NOTE]  
+> This feature is experimental and opt in: it is off by default, and how it works can still change in a 6.x release.
+
+#### why you hear a click
+
+A sound is a wave. Stop it in the middle of the wave and the signal jumps from where the wave was to silence, from one sample to the next; start it in the middle and it jumps back. Each jump is a small click, the bigger the jump the louder: a quiet passage hardly clicks, a loud bass note does. Without a fade this happens on `pause()` and on the resume, on `stop()`, on a seek while the sound plays and on a switch to another song, in every player mode and every browser.
+
+Measured on [chris.lu](https://chris.lu) in `PLAYER_MODE_AUDIO` with a pure tone: the largest jump per pause or resume, six of each, as a share of the height of the wave (100%: as high as the tone itself):
+
+| | without the fade | `declickTime: 25` |
+| --- | --- | --- |
+| Chromium, pause | 28 to 95% | 0% |
+| Chromium, resume | 28 to 95% | 0% |
+| Firefox, pause | 8 to 100% | 0% |
+| Firefox, resume | 68 to 100% | 0%, once 5% |
+
+On an iPhone, by ear, pause and play make no noise with the fade on. The browser tests of this repository (`test/browser/declick.test.js`) record the wave of every player mode in Chromium and Firefox and fail on a jump around a pause, a resume, a seek or `next()`.
+
+#### turn it on
+
+The `declickTime` option is the duration of the fade in milliseconds, `0` (the default) turns it off:
 
 ```ts
 const player = createPlayer({ declickTime: 25 })
+// a queue channel has the one of the player, unless it sets its own
+const ambient = player.addQueueChannel({ name: 'ambient', declickTime: 50 })
 ```
 
+25 ms is the duration that got tested: too short to hear as a fade. A longer one softens more, but you start to hear the fade, and a pause takes longer. To hear the difference, the [demo page](https://chrisweb.github.io/web-audio-api-player/) has a switch for it in its Timing settings.
+
+#### what it does
 
 * `pause()` and `stop()` fade the sound out first, then it pauses or stops
-* every start and resume fades in; in `PLAYER_MODE_AUDIO` the fade in waits until the sound of the audio element arrives (in Firefox it comes some 20 ms after the element's `play()` resolved)
-* a seek while the sound plays fades out, jumps, fades in again
-* a switch to another sound without a [crossfade](#crossfade) (`next()`, `previous()`, a `play()` of another sound) fades the sound that played out, then the new one loads (in audio mode a playlist keeps playing in one audio element)
-* a `fade` of your own wins (`pause({ fade: 1500 })`), `pause({ fade: 0 })` still takes the short fade
-* a `play()` during the short fade of a `stop()` waits for it and plays the sound again from the start, as without the fade (`stop()` then `play()` starts over); during the one of a `pause()` the sound simply plays on
+* every start and resume fades in; in `PLAYER_MODE_AUDIO` the fade in waits until the sound of the audio element reaches the player (in Firefox it comes some 20 ms after the element's `play()` resolved, the player waits until the element's time moves, at most 300 ms)
+* a seek while the sound plays fades out, jumps, fades in again (a seek while the sound is paused or stopped has nothing to fade)
+* a switch to another song without a [crossfade](#crossfade) (`next()`, `previous()`, `first()`, `last()`, a `play()` of another sound) fades the song that played out, then the new one loads and fades in; in audio mode a playlist so keeps playing in one audio element
+* the next song that plays on its own at the end of one (`playNextOnEnded`) fades in, the song that ended has nothing to fade
 
-Browsers render audio ahead in blocks of some 10 ms, so a fade starts about 30 ms after the call and the sound pauses or stops about 30 ms after the fade ended: a `pause()` takes effect (its state, `onPaused`, the promise) about 85 ms after the call instead of at once. The option of the player is the one of its default channel and of the queue channels that don't set their own (`addQueueChannel({ name, declickTime })`). Sounds channels don't declick: an effect starts at once, with the attack it has. `resetQueue()` and `disconnect()` stop at once.
+#### when it takes effect
 
-This is experimental: how it works can still change in a 6.x release. If you hear a click, or a fade you don't want, tell us in an [issue](https://github.com/chrisweb/web-audio-api-player/issues).
+Browsers render audio ahead, in blocks of about 11 ms (Chromium and Firefox): a fade that starts at the audio clock's current time could start in the past, with a jump, and a stop right at its end could come a block before it. So every fade of a sound (this one, a [crossfade](#crossfade), `pause({ fade })`, the fades of a sounds channel) starts about 30 ms after the call, and the sound pauses or stops about 30 ms after the fade ended: with `declickTime: 25` a `pause()` takes effect about 85 ms after the call. Until then the sound plays (its `state`, `getCurrentTime()` moves on), then it changes its state, calls `onPaused` and the promise of `pause()` resolves. The same goes for `stop()`. A seek reports its target at once (`onSeeking`, `getCurrentTime()`), the sound jumps once it faded out.
+
+#### when calls overlap
+
+* a fade of your own wins: `pause({ fade: 1500 })` fades over 1.5 seconds, `pause({ fade: 0 })` still takes the short fade
+* a `play()` during the fade of a `pause()` makes the sound play on (no `onPaused`, no `onResumed`)
+* a `play()` during the fade of a `stop()` waits for it, then plays the sound again from the start, as without the fade: `stop()` then `play()` starts over (a `stop({ fade })` of your own turns around instead, see [crossfade](#crossfade))
+* a `pause()` during the fade of a seek pauses at the seek target, a `stop()` stops
+* a second seek during the fade of the first one: the newest position wins
+* going back to the song that fades out in a switch turns its fade around, it plays on
+
+#### what it leaves alone
+
+* sounds channels: an effect starts at once, with the attack it has, and a play stops at once unless you give its `stop()` a fade
+* `resetQueue()`, `removeChannel()` and `disconnect()` stop at once, and so does a `loadSound()` that takes the audio element of the sound that plays
+* the volume: it has its own transition (`volumeTransitionTime`)
+
+#### on iPhones
+
+With the fade on, pause and play make no noise on an iPhone (tested by ear). Apart from the fade, iOS has its own behaviour in `PLAYER_MODE_AUDIO`: it reports the position of an audio element a moment late while it plays. Until 6.0.0-beta.8 the player seeked back to that position on a resume, and the first milliseconds played twice. Since then a resume continues where the element stopped; now and then a moment can still repeat. If a resume has to be exact on iPhones, use `PLAYER_MODE_AJAX` or `PLAYER_MODE_FETCH`: they take the position from the audio clock, not from an audio element.
+
+If you hear a click with the fade on, or a fade you don't want, please tell us in an [issue](https://github.com/chrisweb/web-audio-api-player/issues/new/choose): the browser, the device and the player mode help.
 
 ### sound attributes
 
@@ -650,6 +697,8 @@ In ajax and fetch mode a load gets cancelled when you stop the sound or play ano
 #### so which PLAYER_MODE should I use
 
 If you build something like a music player, it is probably best to use `PLAYER_MODE_AUDIO` as you might want to start playing the sound (song) as quickly as possible and don't care if it has fully loaded. This mode is ideal for big files that don't get loaded all at once (streaming). The audio mode (via the audio element) has support for partial content (http code 206) this means with this mode the song will start playing as soon as enough data has been buffered even though the song has not been fully loaded yet (it will load more data from the server in the background as the song progresses). If you want to display what parts of the song have been loaded more accurately (display the time range(s) that got loaded) I recommend using a [2D canvas element](https://developer.mozilla.org/en-US/docs/Web/API/CanvasRenderingContext2D) and reading the [buffered](https://developer.mozilla.org/en-US/docs/Web/Guide/Audio_and_video_delivery/buffering_seeking_time_ranges) ranges of `sound.audioElement`. The audio mode has up to two audio elements per channel, reused for every sound: a playlist plays in one of them, the second one plays in a [crossfade](#crossfade) or holds a song that loads while another one plays (on iOS the player unlocks it during a click once the channel can need it).
+
+On iPhones a resume in audio mode can now and then repeat a moment, see ["on iPhones"](#on-iphones).
 
 Use `PLAYER_MODE_AJAX` or `PLAYER_MODE_FETCH` when it doesn't matter that a song only plays once it has been fully loaded. In these modes you can (pre-)load and cache sounds yourself: give a sound an `arrayBuffer` you loaded or an `audioBuffer` you decoded, and reuse `sound.audioBuffer` after the player decoded it. Their loading progress is the share of the file that arrived, which makes a smooth loading animation, for example with a [HTML progress element](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/progress), like in the [simple player example](./examples/simple-player/README.md). Fetch mode is the more modern of the two, ajax mode works the same way with XMLHttpRequest.
 
