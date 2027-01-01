@@ -2212,7 +2212,7 @@ function hasName(error, name) {
 const AUDIBLE_CHECK_TIME = 5;
 const AUDIBLE_TIMEOUT = 300;
 function createAudioElementMode(graph, environment, options) {
-    const slots = Array.from({ length: SLOTS }, () => ({ element: null, sourceNode: null, holder: null, loadedSound: null, playingSound: null, connectedGain: null, generation: 0, stopProgressWatch: null, lastUsed: 0, warmed: false }));
+    const slots = Array.from({ length: SLOTS }, () => ({ element: null, sourceNode: null, holder: null, loadedSound: null, playingSound: null, connectedGain: null, generation: 0, stopProgressWatch: null, lastUsed: 0, warmed: false, pausedAt: null }));
     const gains = new Map();
     let uses = 0;
     // the slot evicts() chose for a sound: its load takes it
@@ -2279,8 +2279,11 @@ function createAudioElementMode(graph, environment, options) {
     const stop = (sound) => {
         halt(sound);
         const slot = slotOf(sound);
-        if (slot !== undefined && slot.connectedGain !== null && slot.connectedGain === gains.get(sound)) {
-            disconnectSource(slot);
+        if (slot !== undefined) {
+            slot.pausedAt = null;
+            if (slot.connectedGain !== null && slot.connectedGain === gains.get(sound)) {
+                disconnectSource(slot);
+            }
         }
     };
     // the slot lets its sound go
@@ -2291,6 +2294,7 @@ function createAudioElementMode(graph, environment, options) {
         }
         slot.holder = null;
         slot.loadedSound = null;
+        slot.pausedAt = null;
     };
     return {
         evicts: (sound, keep) => {
@@ -2409,7 +2413,10 @@ function createAudioElementMode(graph, environment, options) {
                     onEnded();
                 }
             };
-            audioElement.currentTime = position;
+            if (slot.pausedAt !== position) {
+                audioElement.currentTime = position;
+            }
+            slot.pausedAt = null;
             slot.playingSound = sound;
             try {
                 await audioElement.play();
@@ -2430,15 +2437,21 @@ function createAudioElementMode(graph, environment, options) {
             // Firefox can resolve play() although a pause() came in while it was pending
             return slot.generation === startGeneration;
         },
+        // (the position once paused: the one the element stopped at)
         pause: (sound) => {
-            const position = getPosition(sound);
             halt(sound);
+            const position = getPosition(sound);
+            const slot = slotOf(sound);
+            if (slot !== undefined && slot.loadedSound === sound) {
+                slot.pausedAt = position;
+            }
             return position;
         },
         seek: async (sound, position) => {
             const slot = slotOf(sound);
             if ((slot === null || slot === void 0 ? void 0 : slot.element) != null && slot.loadedSound === sound) {
                 slot.element.currentTime = position;
+                slot.pausedAt = null;
             }
         },
         // the element's currentTime moves once its samples flow (Firefox: about 50 ms after
