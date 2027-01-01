@@ -175,3 +175,5 @@ version 6 runs in Chrome 71, Edge 79, Firefox 65, Safari 12.1 (iOS 12.2), Samsun
 - loads get cancelled when they aren't needed anymore
 - `isSupported(loadPlayerMode?)`: whether the browser can run the player, before creating it (false during server side rendering too)
 - `playInSilentMode` option: whether the player plays while the switch of an iPhone or iPad is on silent (default: true, like a music app)
+- channels: `addQueueChannel()` adds another queue that plays at the same time as the player's own (ambient loops, voices), `addSoundsChannel()` a channel of sounds that overlap (effects), each channel with its own volume under the master volume, `getChannel()`, `getChannels()`, `removeChannel()`, `stopAll()`
+- crossfade: the `fade` option, `play({ fade })`, `pause({ fade })`, `stop({ fade })`, with equal power curves that turn around from where they are
