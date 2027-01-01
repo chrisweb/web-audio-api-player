@@ -56,7 +56,8 @@ for (const browserName of browserNames()) {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async ([mode, watch]) => {
                         new Function(`(${watch})()`)()
                         const { createPlayer } = await import('/player.js')
-                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
+                        // (the curves of the crossfade only, without the short fade of every start)
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false, declickTime: 0 })
                         const a = p.addSoundToQueue({ soundAttributes: { id: 'a', source: { url: wavUrl(6), codec: 'wav' } } })
                         const b = p.addSoundToQueue({ soundAttributes: { id: 'b', source: { url: wavUrl(6), codec: 'wav' } } })
                         await p.loadSound('b')
@@ -92,7 +93,8 @@ for (const browserName of browserNames()) {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async ([mode, watch]) => {
                         new Function(`(${watch})()`)()
                         const { createPlayer } = await import('/player.js')
-                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
+                        // (the curves of the crossfade only, without the short fade of every start)
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false, declickTime: 0 })
                         const a = p.addSoundToQueue({ soundAttributes: { id: 'a', source: { url: wavUrl(6), codec: 'wav' } } })
                         const b = p.addSoundToQueue({ soundAttributes: { id: 'b', source: { url: wavUrl(6), codec: 'wav' } } })
                         await p.loadSound('b')
@@ -103,7 +105,7 @@ for (const browserName of browserNames()) {
                         const before = snap(a)
                         await p.play({ whichSound: 'a', fade: 1000 })
                         await sleep(800)
-                        const result = { states: [a.state, b.state], running: window.__running.size + [a, b].filter((sound) => sound.audioElement !== null && !sound.audioElement.paused).length, before, after: snap(a), back: window.__curves.slice(2).map(({ from, to, start, end }) => [from, to, end - start].map((value) => Math.round(value * 10) / 10 + 0)) }
+                        const result = { states: [a.state, b.state], running: window.__running.size + [a, b].filter((sound) => sound.audioElement !== null && !sound.audioElement.paused).length, before, after: snap(a), back: window.__curves.slice(2).map(({ from, to, start, end }) => [from, to, end - start].map((value) => Math.round(value * 100) / 100 + 0)) }
                         await p.disconnect()
                         return result
                     }, [mode, watchAudio.toString()])
@@ -112,8 +114,15 @@ for (const browserName of browserNames()) {
                     // no restart: a moved on by the 0.8 s
                     assert.ok(r.after.t > r.before.t + 0.6, `${r.before.t} → ${r.after.t}`)
                     assert.ok(Math.abs(r.after.real - r.after.t) < 0.3, `real ${r.after.real}, reported ${r.after.t}`)
-                    // both turned around from about halfway (0.7), in about half the time
-                    assert.deepEqual(r.back.sort(), [[0.7, 0, 0.5], [0.7, 1, 0.5]])
+                    // both turned around from the same point of the equal power curves, about
+                    // halfway (0.7 each; in audio mode both start once the new element is audible,
+                    // some 50 ms later in Firefox), and take the same time back, about half
+                    const out = r.back.find(([, to]) => to === 0)
+                    const back = r.back.find(([, to]) => to === 1)
+                    assert.equal(r.back.length, 2, JSON.stringify(r.back))
+                    assert.ok(Math.abs(out[0] ** 2 + back[0] ** 2 - 1) < 0.1, JSON.stringify(r.back))
+                    assert.ok(out[0] > 0.5 && out[0] < 0.85, JSON.stringify(r.back))
+                    assert.ok(Math.abs(out[2] - back[2]) < 0.05 && out[2] > 0.35 && out[2] < 0.6, JSON.stringify(r.back))
                     assert.deepEqual(errors, [])
                 })
             }

@@ -48,7 +48,11 @@ interface Slot {
 // PLAYER_MODE_AUDIO: streams through audio elements, each wrapped in a MediaElementAudioSourceNode.
 // On iOS an element has to be unlocked during a user interaction, then it gets reused: the mode
 // keeps two (a crossfade plays both), both get warmed in the same user interaction
-export function createAudioElementMode(graph: ChannelGraph, environment: Pick<Environment, 'createAudioElement' | 'document'>, options: AudioElementModeOptions): PlaybackMode {
+// ms: how often whenAudible() looks at an element's currentTime, and for how long at most
+const AUDIBLE_CHECK_TIME = 5
+const AUDIBLE_TIMEOUT = 300
+
+export function createAudioElementMode(graph: ChannelGraph, environment: Pick<Environment, 'createAudioElement' | 'document' | 'setTimeout'>, options: AudioElementModeOptions): PlaybackMode {
 
     const slots: Slot[] = Array.from({ length: SLOTS }, () => ({ element: null, sourceNode: null, holder: null, loadedSound: null, playingSound: null, connectedGain: null, generation: 0, stopProgressWatch: null, lastUsed: 0, warmed: false }))
     const gains = new Map<SoundRecord, GainNode>()
@@ -288,6 +292,27 @@ export function createAudioElementMode(graph: ChannelGraph, environment: Pick<En
                 slot.element.currentTime = position
             }
         },
+        // the element's currentTime moves once its samples flow (Firefox: about 50 ms after
+        // play() resolved, its first samples reach the graph before that); in Chromium at once
+        whenAudible: (sound) => new Promise<void>((resolve) => {
+            const slot = slotOf(sound)
+            const element = slot?.element
+            if (slot === undefined || element == null || slot.playingSound !== sound) {
+                resolve()
+                return
+            }
+            const from = element.currentTime
+            let checks = 0
+            const check = (): void => {
+                if (element.currentTime !== from || slot.playingSound !== sound || checks >= AUDIBLE_TIMEOUT / AUDIBLE_CHECK_TIME) {
+                    resolve()
+                } else {
+                    checks += 1
+                    environment.setTimeout(check, AUDIBLE_CHECK_TIME)
+                }
+            }
+            check()
+        }),
         stop,
         release: (sound) => {
             stop(sound)

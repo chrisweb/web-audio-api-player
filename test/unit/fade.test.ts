@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createFade, equalPowerCurve } from '../../src/fade.ts'
+import { createFade, equalPowerCurve, FADE_LEAD } from '../../src/fade.ts'
 
 const last = <T>(items: readonly T[]): T => items[items.length - 1] as T
 const near = (actual: number, expected: number, message?: string) => assert.ok(Math.abs(actual - expected) < 1e-6, message ?? `${actual} is not ${expected}`)
@@ -66,42 +66,55 @@ const ramps = (calls: unknown[][]) => {
     return calls.slice(start + 1).filter((call) => call[0] === 'ramp').map((call) => [call[1] as number, call[2] as number])
 }
 
-test('to() schedules linear ramps along the curve from the current gain, resolves true once reached, value() follows the curve', async () => {
+test('to() schedules linear ramps along the curve from the current gain after a lead, resolves true a lead after it reached the gain, value() follows the curve', async () => {
     const t = setup(0)
-    const done = t.fade.to(1, 1000)
-    assert.deepEqual(t.calls.slice(0, 2), [['cancel', 0], ['set', 0, 0]])
+    let resolved: boolean | null = null
+    const done = t.fade.to(1, 1000).then((reached) => { resolved = reached })
+    // the gain holds from now until the ramp starts, FADE_LEAD after the context's time (the
+    // browser renders ahead: a ramp from now could start in the past)
+    assert.deepEqual(t.calls.slice(0, 3), [['cancel', 0], ['set', 0, 0], ['set', 0, FADE_LEAD]])
     const points = ramps(t.calls)
     // about 50 points per second, on the sin path
     assert.equal(points.length, 49)
     for (const [gain, time] of points) {
-        near(gain, Math.sin(time * Math.PI / 2), `${gain} at ${time}`)
+        near(gain, Math.sin((time - FADE_LEAD) * Math.PI / 2), `${gain} at ${time}`)
     }
-    near(last(points)[1], 1)
-    await t.advance(0.5)
+    near(last(points)[1], 1 + FADE_LEAD)
+    await t.advance(FADE_LEAD / 2)
+    assert.equal(t.fade.value(), 0)
+    await t.advance(FADE_LEAD / 2 + 0.5)
     near(t.fade.value(), Math.sin(Math.PI / 4))
     await t.advance(0.5)
-    assert.equal(await done, true)
+    near(t.fade.value(), 1)
+    // (what stops the sound at the end of a fade out comes a lead later)
+    assert.equal(resolved, null)
+    await t.advance(FADE_LEAD)
+    await done
+    assert.equal(resolved, true)
     assert.equal(t.fade.value(), 1)
 })
 
 test('a fade turned around halfway starts from the current gain and takes half the time back', async () => {
     const t = setup(0)
     const first = t.fade.to(1, 1000)
-    await t.advance(0.5)
+    await t.advance(FADE_LEAD + 0.5)
     const back = t.fade.to(0, 1000)
     // the newer to() takes over
     assert.equal(await first, false)
-    const set = t.calls.filter((call) => call[0] === 'set').pop() as unknown[]
-    near(set[1] as number, Math.sin(Math.PI / 4))
-    assert.equal(set[2], 0.5)
+    // the running ramp stops where it is now, the new one starts a lead later
+    const [pin, start] = t.calls.filter((call) => call[0] === 'set').slice(-2) as unknown[][]
+    near(pin?.[1] as number, Math.sin(Math.PI / 4))
+    near(pin?.[2] as number, FADE_LEAD + 0.5)
+    near(start?.[1] as number, Math.sin(Math.PI / 4))
+    near(start?.[2] as number, 2 * FADE_LEAD + 0.5)
     // half the time back, on the same path
     const points = ramps(t.calls)
     near(last(points)[0], 0)
-    near(last(points)[1], 1)
+    near(last(points)[1], 2 * FADE_LEAD + 1)
     near(points[0]?.[0] as number, Math.sin(Math.PI / 4 - (Math.PI / 4) / (points.length)))
-    await t.advance(0.25)
+    await t.advance(FADE_LEAD + 0.25)
     near(t.fade.value(), Math.sin(Math.PI / 8))
-    await t.advance(0.25)
+    await t.advance(0.25 + FADE_LEAD)
     assert.equal(await back, true)
     assert.equal(t.fade.value(), 0)
     // the timer of the first fade doesn't fire later
@@ -120,7 +133,7 @@ test('duration 0 or the gain that is already there sets the target at once', asy
 test('cancel() holds the gain where the fade is, the pending to() resolves false', async () => {
     const t = setup(1)
     const out = t.fade.to(0, 1000)
-    await t.advance(0.5)
+    await t.advance(FADE_LEAD + 0.5)
     t.fade.cancel()
     assert.equal(await out, false)
     near(t.fade.value(), Math.cos(Math.PI / 4))

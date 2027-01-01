@@ -16,6 +16,7 @@ What it does:
 * **channels**: music, ambient loops and voices play at the same time, each with its own queue and volume under the master volume
 * **sounds channels** for effects: sounds that overlap, fire and forget, with a limit per sound
 * **crossfade** between songs with equal power curves, that turn around when the listener goes back
+* **no click** on pause, resume, seek and a switch to the next song: a short fade (experimental)
 * the things browsers make hard: audio that stays locked until the first click, the silent switch of iPhones, pages that get hidden, unlocking on mobile
 * its types included, no dependencies, it runs in browsers back to Chrome 71 and Safari 12.1 (iOS 12.2)
 
@@ -29,7 +30,7 @@ If you found a bug or want a new feature, please open an issue on the [issues pa
 ### Contents
 
 * [demo](#demo), [installation](#installation), [quick start](#quick-start), [examples](#examples)
-* documentation: [guide to building a simple audio player UI](#guide-to-building-a-simple-audio-player-ui), [player options](#player-options), [player functions](#player-functions), [channels](#channels), [sounds channels](#sounds-channels), [crossfade](#crossfade), [sound attributes](#sound-attributes), [sounds](#sounds), [errors](#errors)
+* documentation: [guide to building a simple audio player UI](#guide-to-building-a-simple-audio-player-ui), [player options](#player-options), [player functions](#player-functions), [channels](#channels), [sounds channels](#sounds-channels), [crossfade](#crossfade), [no click on pause and resume](#no-click-on-pause-and-resume-experimental), [sound attributes](#sound-attributes), [sounds](#sounds), [errors](#errors)
 * the browser: [locked audio (autoplay and mobile)](#locked-audio-autoplay-and-mobile), [the silent switch of iOS](#the-silent-switch-of-ios), [player modes explained](#player-modes-explained), [browser support](#browser-support), [advanced usage](#advanced-usage)
 * the project: [development](#development-build), [tests](#development-tests), [changelog](#changelog), [contributing](#contributing-prs-welcome), [TODOs](#todos-ideas-for-future-improvements)
 
@@ -313,6 +314,7 @@ await player.disconnect()
 * `playingProgressIntervalTime`: [number] (default: 200) the interval in milliseconds at which the player should trigger a sounds `onPlaying` callback which will tell you the playing progress in percent, this value is a minimum value because the player uses the [requestAnimationFrame](https://developer.mozilla.org/en-US/docs/Web/API/window/requestAnimationFrame) internally, meaning that if the browser is very busy it might take a bit longer than the defined interval time before the progress value is being reported, this helps to prevent that your UI uses resources that are needed more urgently somewhere else
 * `playNextOnEnded`: [boolean] (default: true) when a sound or song finishes playing should the player play the next sound that is in the queue or just stop playing
 * `fade`: [number] (default: 0) the crossfade in milliseconds of `play()`, `next()`, `previous()`, `first()` and `last()` when they don't get a fade of their own, see ["crossfade"](#crossfade)
+* `declickTime`: [number] (default: 25) **experimental**, a short fade in milliseconds against the click of a sound that stops or starts in the middle of its wave: `pause()`, `stop()`, a start or resume, a seek while the sound plays and a switch to another sound without a crossfade take it, `0` turns it off, see ["no click on pause and resume"](#no-click-on-pause-and-resume-experimental)
 * `stopOnReset`: [boolean] (default: true) when the queue gets reset (`resetQueue()`) and a sound is currently being played, should the player stop it, or continue playing it as the only sound of the new queue
 * `visibilityWatch`: [boolean] (default: false) if a sound is playing and the page gets hidden (the browser tab goes to the background, the phone gets locked), the sound gets paused or muted (depending on `visibilityHiddenAction`), and played or unmuted again when the page becomes visible, uses the [Page Visibility API](https://developer.mozilla.org/en-US/docs/Web/API/Page_Visibility_API). When your app plays, pauses, stops, mutes or unmutes while the page is hidden, the player doesn't undo that when the page shows again
 * `visibilityHiddenAction`: (default: `VISIBILITY_HIDDEN_ACTION_PAUSE`) what happens when the page gets hidden, `VISIBILITY_HIDDEN_ACTION_PAUSE` pauses the sound, `VISIBILITY_HIDDEN_ACTION_MUTE` lets it play muted
@@ -441,7 +443,7 @@ A queue channel (its `kind` is `CHANNEL_KIND_QUEUE`) has the queue and playback 
 * `setVolume(volume)`, `getVolume()`, `mute()`, `unMute()` and `isMuted()`: the channel's own volume (0 to 100, default 100, not saved in the browser), muting the player doesn't change it and the reverse
 * `isPlaying()` true while a sound of the channel plays
 
-The options of `addQueueChannel()` (the `QueueChannelOptions` type): `name` (required, unique, not `DEFAULT_CHANNEL`), `loadPlayerMode`, `volume`, `loopQueue`, `soundsBaseUrl` (default: the player's), `playingProgressIntervalTime`, `playNextOnEnded`, `stopOnReset`, `fade` (the [crossfade](#crossfade) of the channel, default 0), `crossOrigin` (default: the player's), `addAudioElementsToDom`, and the callbacks `onVolumeChange`, `onCurrentSoundChange` and `onQueueChange` of the channel. The `Channel` type is any channel. Errors of every channel go to the player's `onError`, the visibility watch pauses (or mutes) every channel and plays each one again, and the audio context gets suspended only when no channel plays anymore.
+The options of `addQueueChannel()` (the `QueueChannelOptions` type): `name` (required, unique, not `DEFAULT_CHANNEL`), `loadPlayerMode`, `volume`, `loopQueue`, `soundsBaseUrl` (default: the player's), `playingProgressIntervalTime`, `playNextOnEnded`, `stopOnReset`, `fade` (the [crossfade](#crossfade) of the channel, default 0), `declickTime` (experimental, default: the player's, see [no click on pause and resume](#no-click-on-pause-and-resume-experimental)), `crossOrigin` (default: the player's), `addAudioElementsToDom`, and the callbacks `onVolumeChange`, `onCurrentSoundChange` and `onQueueChange` of the channel. The `Channel` type is any channel. Errors of every channel go to the player's `onError`, the visibility watch pauses (or mutes) every channel and plays each one again, and the audio context gets suspended only when no channel plays anymore.
 
 ### sounds channels
 
@@ -502,6 +504,21 @@ await player.pause({ fade: 1500 })
 * the next sound that plays on its own at the end of a sound (`playNextOnEnded`) doesn't fade
 
 In `PLAYER_MODE_AUDIO` the two sounds play in two audio elements, in ajax and fetch mode both are decoded (a crossfade to a sound that isn't loaded yet starts once it is). On iOS the second audio element has to be unlocked during a click: once a channel can crossfade (its `fade` option, or a `play()` with a fade) the player unlocks it in the next click with a moment of silence, a `data:` URL. If your page has a Content-Security-Policy, it needs `media-src data:` for it (the same goes for a song loaded while another one plays).
+
+### no click on pause and resume (experimental)
+
+A sound that stops or starts in the middle of its wave jumps from one sample to the next: you hear a small click. Queue channels fade over the `declickTime` option instead (25 ms by default, too short to hear as a fade), in every player mode:
+
+* `pause()` and `stop()` fade the sound out first, then it pauses or stops
+* every start and resume fades in; in `PLAYER_MODE_AUDIO` the fade in waits until the sound of the audio element arrives (in Firefox it comes some 20 ms after the element's `play()` resolved)
+* a seek while the sound plays fades out, jumps, fades in again
+* a switch to another sound without a [crossfade](#crossfade) (`next()`, `previous()`, a `play()` of another sound) fades the sound that played out, then the new one loads (in audio mode a playlist keeps playing in one audio element)
+* a `fade` of your own wins (`pause({ fade: 1500 })`), `pause({ fade: 0 })` still takes the short fade
+* a `play()` during the short fade of a `stop()` waits for it and plays the sound again from the start, as without the fade (`stop()` then `play()` starts over); during the one of a `pause()` the sound simply plays on
+
+Browsers render audio ahead in blocks of some 10 ms, so a fade starts about 30 ms after the call and the sound pauses or stops about 30 ms after the fade ended: a `pause()` takes effect (its state, `onPaused`, the promise) about 85 ms after the call instead of at once. `declickTime: 0` turns it off for the player's default channel and the queue channels that don't set their own (`addQueueChannel({ name, declickTime })`). Sounds channels don't declick: an effect starts at once, with the attack it has. `resetQueue()` and `disconnect()` stop at once.
+
+This is experimental: its default and how it works can still change in a 6.x release. If you hear a click, or a fade you don't want, tell us in an [issue](https://github.com/chrisweb/web-audio-api-player/issues).
 
 ### sound attributes
 

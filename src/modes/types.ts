@@ -30,5 +30,9 @@ export interface PlaybackMode {
     // called during a user interaction (mobile browsers); both: the audio mode's second element
     // too (a crossfade or a preload can need it)
     unlock?(both: boolean): void
+    // resolves once the audio of a sound that started or seeked reaches the audio graph, the
+    // player fades it in from then on (audio mode: Firefox delivers an element's first samples
+    // after its play() resolved); without it the audio is there as soon as start() resolves
+    whenAudible?(sound: SoundRecord): Promise<void>
     dispose(): void
 }

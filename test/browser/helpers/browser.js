@@ -5,6 +5,8 @@ import { installPageHelpers } from './page-helpers.js'
 
 const DIST_DIRECTORY = fileURLToPath(new URL('../../../dist/', import.meta.url))
 const ORIGIN = 'http://player.test'
+// a secure context (AudioWorklet): browsers count *.localhost as one, page.route serves it as well
+const SECURE_ORIGIN = 'http://player.localhost'
 
 export const MODES = ['player_mode_audio', 'player_mode_ajax', 'player_mode_fetch']
 
@@ -151,8 +153,9 @@ export function wavFile(seconds, sampleRate = 22050) {
 const RESULT_PREFIX = 'page script result: '
 
 // onLoad: { pageFunction, arg } runs as a script of the page itself (see runOnPageLoad());
-// pageOptions.csp: the Content-Security-Policy of the page
+// pageOptions.csp: the Content-Security-Policy of the page, pageOptions.secure: a secure context
 export async function openPlayerPage(browser, build, onLoad = null, pageOptions = {}) {
+    const origin = pageOptions.secure === true ? SECURE_ORIGIN : ORIGIN
     const context = await browser.newContext()
     openContexts.push(context)
     const page = await context.newPage()
@@ -182,7 +185,7 @@ export async function openPlayerPage(browser, build, onLoad = null, pageOptions 
         }), EVALUATE_TIMEOUT, 'the page script')
     }
     await page.addInitScript(installPageHelpers)
-    await page.route(`${ORIGIN}/**`, (route) => {
+    await page.route(`${origin}/**`, (route) => {
         const url = new URL(route.request().url())
         if (url.pathname === '/player.js') {
             return route.fulfill({ path: path.join(DIST_DIRECTORY, build), contentType: 'text/javascript' })
@@ -198,7 +201,7 @@ export async function openPlayerPage(browser, build, onLoad = null, pageOptions 
         const headers = pageOptions.csp === undefined ? {} : { 'content-security-policy': pageOptions.csp }
         return route.fulfill({ body: `<!doctype html><html><head><link rel="icon" href="data:,"></head><body>${pageScript}</body></html>`, contentType: 'text/html', headers })
     })
-    await page.goto(`${ORIGIN}/`)
+    await page.goto(`${origin}/`)
 
     // counts the listeners on document per event type (Chromium only, uses the DevTools protocol)
     const countListeners = async (types) => {

@@ -43,6 +43,10 @@ export interface FakeModeControl {
     unlocks: number
     // for each unlock: whether the second audio element got asked for too
     unlockedBoth: boolean[]
+    // whenAudible(): 'none' like the buffer modes (the mode has none), 'auto' resolves at once,
+    // 'manual' waits for makeAudible() (like an audio element whose samples come late)
+    audible: 'none' | 'auto' | 'manual'
+    makeAudible(id: SoundId): void
 }
 
 // graph: like the real modes, start() connects to the master gain (creates it on first use)
@@ -54,6 +58,7 @@ export function createFakeMode(graph: () => ChannelGraph | null = () => null): {
     const endings = new Map<SoundId, () => void>()
     let interruptions = 0
     const positions = new Map<SoundId, number>()
+    const pendingAudible = new Map<SoundId, () => void>()
     const control: FakeModeControl = {
         calls: [],
         manualLoads: false,
@@ -65,6 +70,11 @@ export function createFakeMode(graph: () => ChannelGraph | null = () => null): {
         preloads: true,
         unlocks: 0,
         unlockedBoth: [],
+        audible: 'none',
+        makeAudible: (id) => {
+            pendingAudible.get(id)?.()
+            pendingAudible.delete(id)
+        },
         output: async (id) => {
             const record = records.get(id)
             return record === undefined ? undefined : graph()?.getSoundOutput(record)
@@ -173,6 +183,18 @@ export function createFakeMode(graph: () => ChannelGraph | null = () => null): {
         },
         dispose: () => { control.calls.push('dispose') },
     }
+    Object.defineProperty(mode, 'whenAudible', {
+        get: () => control.audible === 'none' ? undefined : (sound: SoundRecord) => {
+            control.calls.push(`whenAudible ${String(sound.id)}`)
+            return new Promise<void>((resolve) => {
+                if (control.audible === 'auto') {
+                    resolve()
+                } else {
+                    pendingAudible.set(sound.id, resolve)
+                }
+            })
+        },
+    })
     return { mode, control }
 }
 
@@ -281,7 +303,8 @@ export function createTestPlayer(options: PlayerOptions = {}, browserOptions: In
     // every channel gets its own fake mode: the channel's name leads to its control
     const controls = new Map<string, FakeModeControl>()
     const modeCalls: { name: string, loadPlayerMode: PlayerMode }[] = []
-    const player = createPlayerWithEnvironment({ persistVolume: false, ...options }, environment, (playerGraph, channel) => {
+    // (without the declick of pauses, stops, starts and seeks unless a test asks for it)
+    const player = createPlayerWithEnvironment({ persistVolume: false, declickTime: 0, ...options }, environment, (playerGraph, channel) => {
         modeCalls.push({ name: channel.name, loadPlayerMode: channel.loadPlayerMode })
         const { mode, control } = createFakeMode(() => playerGraph)
         controls.set(channel.name, control)

@@ -53,6 +53,66 @@ export function installPageHelpers() {
 
     window.wavUrl = (seconds) => URL.createObjectURL(new Blob([window.makeWav(seconds)], { type: 'audio/wav' }))
 
+    // records what reaches the destination of a context, the player's connections to it go
+    // through the recorder: per render quantum its time, its largest step from one sample to the
+    // next and its peak. An AudioWorklet (a ScriptProcessorNode skips and repeats blocks in
+    // Chromium): it needs a secure context, openPlayerPage(..., { secure: true }). Play a tone of 48 kHz
+    // (makeWav(seconds, 48000)): Chromium's audio elements resample with small gaps that look like
+    // clicks
+    window.recordOutput = async (context) => {
+        const code = `registerProcessor('recorder', class extends AudioWorkletProcessor {
+            constructor() {
+                super()
+                this.previous = 0
+                this.rows = []
+                this.port.onmessage = () => this.port.postMessage(this.rows)
+            }
+            process(inputs, outputs) {
+                const input = inputs[0][0]
+                let step = 0
+                let peak = 0
+                if (input === undefined) {
+                    this.previous = 0
+                } else {
+                    for (const sample of input) {
+                        step = Math.max(step, Math.abs(sample - this.previous))
+                        peak = Math.max(peak, Math.abs(sample))
+                        this.previous = sample
+                    }
+                    outputs[0][0].set(input)
+                }
+                this.rows.push(currentTime, step, peak)
+                return true
+            }
+        })`
+        await context.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
+        const recorder = new AudioWorkletNode(context, 'recorder')
+        recorder.connect(context.destination)
+        const connect = AudioNode.prototype.connect
+        AudioNode.prototype.connect = function (target, ...rest) {
+            return connect.call(this, target === context.destination && this !== recorder ? recorder : target, ...rest)
+        }
+        return {
+            // the largest step from 10 ms before each time to `after` seconds after it, as a
+            // multiple of the steepest step of the tone itself (1: no jump; a cut at the top of
+            // the wave of makeWav(seconds, 48000) is about 10)
+            jumps: async (times, after = 0.15) => {
+                const rows = await new Promise((resolve) => {
+                    recorder.port.onmessage = (event) => resolve(event.data)
+                    recorder.port.postMessage('read')
+                })
+                const blocks = []
+                for (let index = 0; index < rows.length; index += 3) {
+                    blocks.push({ time: rows[index], step: rows[index + 1], peak: rows[index + 2] })
+                }
+                const loudest = Math.max(...blocks.map((block) => block.peak))
+                const steady = blocks.filter((block) => block.peak > loudest * 0.98).map((block) => block.step).sort((a, b) => a - b)
+                const slope = steady[Math.floor(steady.length / 2)]
+                return times.map((time) => Math.max(0, ...blocks.filter((block) => block.time >= time - 0.01 && block.time <= time + after).map((block) => block.step)) / slope)
+            },
+        }
+    }
+
     window.hide = (hidden) => {
         Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
         document.dispatchEvent(new Event('visibilitychange'))

@@ -64,6 +64,7 @@ const afterLoading: AfterLoadingAction[] = [AFTER_LOADING_SEEK, AFTER_LOADING_PL
 
 const options: PlayerOptions = {
     volume: 80,
+    declickTime: 25,
     loadPlayerMode: modes[0],
     visibilityHiddenAction: hiddenActions[1],
     crossOrigin: 'use-credentials',
@@ -96,6 +97,7 @@ const choices = [PLAY_SOUND_PREVIOUS, PLAY_SOUND_FIRST, PLAY_SOUND_LAST]
 
 const channelOptions: QueueChannelOptions = {
     name: 'ambient',
+    declickTime: 0,
     loadPlayerMode: PLAYER_MODE_AJAX,
     volume: 60,
     loopQueue: true,
