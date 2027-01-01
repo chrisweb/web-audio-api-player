@@ -141,6 +141,13 @@ canvas:focus-visible {
     font-size: 0.9375rem;
 }
 
+.effects {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5em;
+    margin-bottom: 0.5em;
+}
+
 button {
     min-height: 2.75rem;
     padding: 0.5rem 1.5rem;

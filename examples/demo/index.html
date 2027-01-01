@@ -76,6 +76,7 @@
                     <label class="check"><input type="checkbox" name="playNextOnEnded" checked> Play the next song at the end</label>
                     <label class="check"><input type="checkbox" name="loopQueue"> Loop the playlist</label>
                     <label class="check"><input type="checkbox" name="loop"> Loop the song</label>
+                    <label>Crossfade <output></output><input type="range" name="fade" min="0" max="3000" step="250" value="0" data-unit=" ms"></label>
                 </fieldset>
 
                 <fieldset>
@@ -101,6 +102,17 @@
                             <option value="dark">Dark</option>
                         </select>
                     </label>
+                </fieldset>
+
+                <fieldset>
+                    <legend>Effects</legend>
+                    <p class="hint">Sounds made in this page, they play over the music in a sounds channel: click quickly, they overlap.</p>
+                    <div class="effects">
+                        <button type="button" class="quiet" data-effect="blip">Blip</button>
+                        <button type="button" class="quiet" data-effect="chord">Chord</button>
+                        <button type="button" class="quiet" data-effect="noise">Noise</button>
+                    </div>
+                    <label>Effects volume <output></output><input type="range" name="effectsVolume" min="0" max="100" step="5" value="100" data-unit=""></label>
                 </fieldset>
 
             </form>
