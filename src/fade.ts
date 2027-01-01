@@ -1,0 +1,98 @@
+import type { Environment } from './environment.ts'
+
+// points of a fade curve per second
+const POINTS_PER_SECOND = 50
+
+// the gains of an equal-power fade between two gains (0 to 1): the gain is sin(angle), the
+// angle moves evenly; a fade in follows sin, a fade out cos, together they keep the loudness
+export function equalPowerCurve(from: number, to: number, points: number): Float32Array {
+    const start = Math.asin(from)
+    const end = Math.asin(to)
+    const curve = new Float32Array(points)
+    for (let index = 0; index < points; index++) {
+        curve[index] = Math.sin(start + (end - start) * index / (points - 1))
+    }
+    return curve
+}
+
+export interface Fade {
+    // fades to the gain (0 to 1) in duration ms for a whole fade (0 to 1 or 1 to 0), less from
+    // a gain in between; resolves true once there, false when a newer to() or cancel() took over
+    to(target: number, duration: number): Promise<boolean>
+    // the gain now (the browser's AudioParam value isn't reliable during a curve)
+    value(): number
+    // holds the gain where it is
+    cancel(): void
+}
+
+interface Ramp {
+    from: number
+    to: number
+    start: number
+    end: number
+    timer: number
+    resolve(reached: boolean): void
+}
+
+// now: the audio context's time (seconds)
+export function createFade(param: AudioParam, now: () => number, environment: Pick<Environment, 'setTimeout' | 'clearTimeout'>): Fade {
+
+    let gain = param.value
+    let ramp: Ramp | null = null
+
+    const value = (): number => {
+        if (ramp === null) {
+            return gain
+        }
+        const progress = Math.min(1, Math.max(0, (now() - ramp.start) / (ramp.end - ramp.start)))
+        return Math.sin(ramp.from + (ramp.to - ramp.from) * progress)
+    }
+
+    // ends the running ramp where it is
+    const stop = (): void => {
+        if (ramp !== null) {
+            gain = value()
+            environment.clearTimeout(ramp.timer)
+            ramp.resolve(false)
+            ramp = null
+        }
+    }
+
+    return {
+        to: (target, duration) => {
+            const current = value()
+            stop()
+            const time = now()
+            const from = Math.asin(current)
+            const to = Math.asin(target)
+            const seconds = duration / 1000 * Math.abs(to - from) / (Math.PI / 2)
+            param.cancelScheduledValues(time)
+            if (seconds <= 0) {
+                param.setValueAtTime(target, time)
+                gain = target
+                return Promise.resolve(true)
+            }
+            // the curve starts at the current gain: no setValueAtTime at the same time (Chrome
+            // refuses a curve that overlaps another event)
+            param.setValueCurveAtTime(equalPowerCurve(current, target, Math.max(2, Math.ceil(seconds * POINTS_PER_SECOND))), time, seconds)
+            return new Promise<boolean>((resolve) => {
+                // (a newer to() or cancel() clears it)
+                const timer = environment.setTimeout(() => {
+                    ramp = null
+                    gain = target
+                    resolve(true)
+                }, seconds * 1000)
+                ramp = { from, to, start: time, end: time + seconds, timer, resolve }
+            })
+        },
+        value,
+        cancel: () => {
+            if (ramp !== null) {
+                stop()
+                const time = now()
+                param.cancelScheduledValues(time)
+                param.setValueAtTime(gain, time)
+            }
+        },
+    }
+}
