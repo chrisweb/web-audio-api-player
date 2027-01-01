@@ -27,7 +27,7 @@ const DEFAULTS = {
     visibilityHiddenAction: VISIBILITY_HIDDEN_ACTION_PAUSE,
     playInSilentMode: true,
     fade: 0,
-    declickTime: 25,
+    declickTime: 0,
 }
 
 // the names of the constants, for the code shown on the page

@@ -74,8 +74,8 @@ export interface PlayerOptions {
     stopOnReset?: boolean
     // ms, default 0: the crossfade of the default channel's play(), next(), ... without a fade option
     fade?: number
-    // ms, default 25, 0 turns it off (experimental): the short fade of pause(), stop(), a start,
-    // a seek and a switch to another sound without a fade, a cut in the wave clicks
+    // ms, default 0: off (experimental, opt in, for example 25): the short fade of pause(), stop(),
+    // a start, a seek and a switch to another sound without a fade, a cut in the wave clicks
     declickTime?: number
     // default false
     visibilityWatch?: boolean

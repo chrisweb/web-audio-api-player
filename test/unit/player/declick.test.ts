@@ -47,9 +47,8 @@ const finalGain = (automation: Automation): number => {
 const seeks = (calls: string[]) => calls.filter((call) => call.startsWith('seek '))
 const pauses = (calls: string[]) => calls.filter((call) => call.startsWith('pause '))
 
-test('declickTime, 25 ms by default: pause() and stop() fade the sound out before it pauses or stops, every start fades it in', async () => {
-    // (the test player sets 0 unless asked: undefined is the player's default)
-    const t = createTestPlayer({ declickTime: undefined })
+test('declickTime: 25: pause() and stop() fade the sound out before it pauses or stops, every start fades it in', async () => {
+    const t = createTestPlayer({ declickTime: 25 })
     const a = t.add('a')
     await t.player.play()
     await afterFade(25)
@@ -74,8 +73,9 @@ test('declickTime, 25 ms by default: pause() and stop() fade the sound out befor
     await t.restore()
 })
 
-test('declickTime 0: pause() cuts at once and a start jumps to full gain, as before', async () => {
-    const t = createTestPlayer({ declickTime: 0 })
+test('declickTime is opt in (0 by default): pause() cuts at once and a start jumps to full gain, as before', async () => {
+    // (the test player sets 0 unless asked: undefined is the player's default)
+    const t = createTestPlayer({ declickTime: undefined })
     const a = t.add('a')
     await t.player.play()
     const pausing = t.player.pause()

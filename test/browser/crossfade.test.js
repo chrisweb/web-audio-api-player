@@ -56,8 +56,7 @@ for (const browserName of browserNames()) {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async ([mode, watch]) => {
                         new Function(`(${watch})()`)()
                         const { createPlayer } = await import('/player.js')
-                        // (the curves of the crossfade only, without the short fade of every start)
-                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false, declickTime: 0 })
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
                         const a = p.addSoundToQueue({ soundAttributes: { id: 'a', source: { url: wavUrl(6), codec: 'wav' } } })
                         const b = p.addSoundToQueue({ soundAttributes: { id: 'b', source: { url: wavUrl(6), codec: 'wav' } } })
                         await p.loadSound('b')
@@ -93,8 +92,7 @@ for (const browserName of browserNames()) {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async ([mode, watch]) => {
                         new Function(`(${watch})()`)()
                         const { createPlayer } = await import('/player.js')
-                        // (the curves of the crossfade only, without the short fade of every start)
-                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false, declickTime: 0 })
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
                         const a = p.addSoundToQueue({ soundAttributes: { id: 'a', source: { url: wavUrl(6), codec: 'wav' } } })
                         const b = p.addSoundToQueue({ soundAttributes: { id: 'b', source: { url: wavUrl(6), codec: 'wav' } } })
                         await p.loadSound('b')
