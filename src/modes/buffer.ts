@@ -1,5 +1,6 @@
 import { PlayerError } from '../errors.ts'
 import { throwIfAborted } from './abort.ts'
+import { decode, withSoundId } from './decode.ts'
 import type { ChannelGraph } from '../audio-graph.ts'
 import type { SoundRecord } from '../sound.ts'
 import type { PlaybackMode } from './types.ts'
@@ -18,22 +19,6 @@ interface BufferHandle {
     // changes with every start, pause and stop: a start that awaited
     // while another call happened doesn't start anything
     generation: number
-}
-
-function withSoundId(error: unknown, sound: SoundRecord): unknown {
-    if (error instanceof PlayerError && error.soundId === null) {
-        return new PlayerError(error.code, error.message, { soundId: sound.id, cause: error.cause })
-    }
-    return error
-}
-
-// decodeAudioData returns a promise only since Safari 14.1 (iOS 14.5), the browsers with only
-// webkitAudioContext (environment.ts) need its callbacks; newer ones may also settle the promise
-function decode(context: BaseAudioContext, data: ArrayBuffer): Promise<AudioBuffer> {
-    return new Promise<AudioBuffer>((resolve, reject) => {
-        const returned: Promise<AudioBuffer> | undefined = context.decodeAudioData(data, resolve, reject)
-        returned?.then(resolve, reject)
-    })
 }
 
 // PLAYER_MODE_AJAX (and fetch): the whole file gets loaded and decoded,
@@ -137,7 +122,7 @@ export function createBufferMode(graph: ChannelGraph, load: Loader): PlaybackMod
                 try {
                     arrayBuffer = await load(sound.url, signal, onProgress)
                 } catch (error) {
-                    throw withSoundId(error, sound)
+                    throw withSoundId(error, sound.id)
                 }
                 sound.arrayBuffer = arrayBuffer
             }

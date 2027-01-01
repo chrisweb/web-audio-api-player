@@ -24,6 +24,8 @@ export interface AudioGraph {
     setGain(gain: number): Promise<void>
     freeze(): Promise<void>
     unlock(): Promise<void>
+    // resolves once a resume() started the context (or dispose() ran): what waits for audio
+    whenRunning(): Promise<void>
     dispose(): Promise<void>
 }
 
@@ -36,6 +38,15 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
     let gain = options.gain
     // a suspend() that hasn't finished: the state still says running (Firefox)
     let suspending: Promise<void> | null = null
+    let runningWaiters: (() => void)[] = []
+
+    const notifyRunning = (): void => {
+        const waiters = runningWaiters
+        runningWaiters = []
+        for (const waiter of waiters) {
+            waiter()
+        }
+    }
 
     const contextNow = (): AudioContext => {
         if (context === null || context.state === 'closed') {
@@ -62,6 +73,7 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
         // browsers without resume() run their context right away; a running context with a
         // pending suspend() still needs resume(), the browser runs them in order
         if ((audioContext.state === 'running' && suspending === null) || typeof audioContext.resume !== 'function') {
+            notifyRunning()
             return audioContext
         }
         const allowed = environment.isAudioAllowed()
@@ -85,6 +97,7 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
         if ((audioContext.state as AudioContextState) !== 'running') {
             throw notAllowed()
         }
+        notifyRunning()
         return audioContext
     }
 
@@ -124,7 +137,15 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
         unlock: async () => {
             await resume()
         },
+        whenRunning: () => new Promise<void>((resolve) => {
+            if (context !== null && context.state === 'running' && suspending === null) {
+                resolve()
+            } else {
+                runningWaiters.push(resolve)
+            }
+        }),
         dispose: async () => {
+            notifyRunning()
             if (masterGain !== null) {
                 masterGain.disconnect()
                 masterGain = null

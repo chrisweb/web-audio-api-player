@@ -24,6 +24,7 @@ import {
     SOUND_STATE_SEEKING,
     DEFAULT_CHANNEL,
     CHANNEL_KIND_QUEUE,
+    CHANNEL_KIND_SOUNDS,
 } from '../../dist/index.js'
 import type {
     Player,
@@ -47,6 +48,12 @@ import type {
     QueueChannelOptions,
     QueueControls,
     FadeOptions,
+    SoundsChannel,
+    SoundsChannelOptions,
+    ChannelSound,
+    ChannelSoundAttributes,
+    SoundPlay,
+    SoundPlayOptions,
 } from '../../dist/index.js'
 
 const modes: PlayerMode[] = [PLAYER_MODE_AUDIO, PLAYER_MODE_AJAX, PLAYER_MODE_FETCH]
@@ -117,6 +124,30 @@ export async function useChannels(): Promise<unknown[]> {
     await player.stopAll(fadeOptions)
     await player.removeChannel('ambient')
     return [main.name, named, all, isQueue, rain, volume, playing, ambient.getVolume(), fade]
+}
+
+export async function useSounds(): Promise<unknown[]> {
+    const soundsOptions: SoundsChannelOptions = { name: 'effects', loadPlayerMode: PLAYER_MODE_FETCH, volume: 80, onVolumeChange: (volume: number) => volume }
+    const effects: SoundsChannel = player.addSoundsChannel(soundsOptions)
+    const isSounds: boolean = effects.kind === CHANNEL_KIND_SOUNDS
+    const attributes: ChannelSoundAttributes = { id: 'step', source: { url: 'step.mp3', codec: 'mp3' }, gain: 0.9, loop: false, maxPlays: 4 }
+    const step: ChannelSound = effects.addSound(attributes)
+    const loaded: ChannelSound = await effects.loadSound('step')
+    const playOptions: SoundPlayOptions = { gain: 0.5, loop: true, fade: 300, offset: 1, onEnded: () => {} }
+    const play: SoundPlay = effects.play(step, playOptions)
+    play.setGain(0.7, { fade: 200 })
+    play.stop({ fade: 500 })
+    const once: SoundPlay = effects.playOnce({ source: { url: 'boom.mp3' } })
+    step.setGain(1)
+    effects.stopSound('step', { fade: 100 })
+    effects.pause()
+    effects.resume()
+    effects.stop()
+    effects.removeSound(step)
+    const sounds: readonly ChannelSound[] = effects.getSounds()
+    const found: ChannelSound | null = effects.getSound('step')
+    const facts = [step.id, step.gain, step.loop, step.maxPlays, step.duration, step.audioBuffer, step.isLoaded, step.playing, play.ended, once.sound]
+    return [isSounds, loaded, sounds, found, facts]
 }
 
 export async function useEverything(): Promise<unknown[]> {

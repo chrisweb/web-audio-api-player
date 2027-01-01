@@ -25,5 +25,6 @@ test('constants keep the 5.x values', () => {
         // new in 6.0
         DEFAULT_CHANNEL: 'default',
         CHANNEL_KIND_QUEUE: 'channel_kind_queue',
+        CHANNEL_KIND_SOUNDS: 'channel_kind_sounds',
     })
 })

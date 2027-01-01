@@ -188,12 +188,70 @@ export async function cleanupPlayers(): Promise<void> {
 // what got scheduled on the gain of every gain node a context created: [method, ...arguments]
 export type Automation = unknown[][]
 
-function watchAutomation(context: AudioContext, automations: Map<GainNode, Automation>): AudioContext {
+// a buffer source a context created: its start() arguments, its stop() calls, where it got connected
+export interface WatchedSource {
+    node: AudioBufferSourceNode
+    starts: unknown[][]
+    stops: number
+    connectedTo: unknown[]
+    // it reached the end of its buffer
+    ended: boolean
+    // the end of the buffer (the mock never fires onended on its own)
+    end(): void
+}
+
+interface Watched {
+    automations: Map<GainNode, Automation>
+    connections: Map<AudioNode, unknown[]>
+    sources: WatchedSource[]
+}
+
+function watchAutomation(context: AudioContext, watched: Watched): AudioContext {
+    const { automations, connections, sources } = watched
+    const createBufferSource = context.createBufferSource.bind(context)
+    context.createBufferSource = () => {
+        const node = createBufferSource()
+        const entry: WatchedSource = {
+            node,
+            starts: [],
+            stops: 0,
+            connectedTo: [],
+            ended: false,
+            end: () => {
+                entry.ended = true
+                node.onended?.call(node, {} as Event)
+            },
+        }
+        const start = node.start.bind(node)
+        node.start = (...args: Parameters<typeof node.start>) => {
+            entry.starts.push(args)
+            start(...args)
+        }
+        const stop = node.stop.bind(node)
+        node.stop = (...args: Parameters<typeof node.stop>) => {
+            entry.stops += 1
+            stop(...args)
+        }
+        const connect = node.connect.bind(node) as (destination: AudioNode) => AudioNode
+        node.connect = ((destination: AudioNode) => {
+            entry.connectedTo.push(destination)
+            return connect(destination)
+        }) as typeof node.connect
+        sources.push(entry)
+        return node
+    }
     const createGain = context.createGain.bind(context)
     context.createGain = () => {
         const node = createGain()
         const calls: Automation = []
         automations.set(node, calls)
+        const targets: unknown[] = []
+        connections.set(node, targets)
+        const connect = node.connect.bind(node) as (destination: AudioNode) => AudioNode
+        node.connect = ((destination: AudioNode) => {
+            targets.push(destination)
+            return connect(destination)
+        }) as typeof node.connect
         const param = node.gain
         for (const method of ['setValueAtTime', 'linearRampToValueAtTime', 'cancelScheduledValues', 'setTargetAtTime'] as const) {
             const original = (param[method] as (...args: unknown[]) => unknown).bind(param)
@@ -209,9 +267,10 @@ function watchAutomation(context: AudioContext, automations: Map<GainNode, Autom
 
 export function createTestPlayer(options: PlayerOptions = {}, browserOptions: InstallBrowserOptions = {}, changeEnvironment: (environment: Environment) => Environment = (environment) => environment) {
     const browser = installBrowser(browserOptions)
-    const automations = new Map<GainNode, Automation>()
+    const watched: Watched = { automations: new Map(), connections: new Map(), sources: [] }
+    const { automations } = watched
     const browserOwn = browserEnvironment(browser.globals)
-    const environment = changeEnvironment({ ...browserOwn, createAudioContext: () => watchAutomation(browserOwn.createAudioContext(), automations) })
+    const environment = changeEnvironment({ ...browserOwn, createAudioContext: () => watchAutomation(browserOwn.createAudioContext(), watched) })
     // every channel gets its own fake mode: the channel's name leads to its control
     const controls = new Map<string, FakeModeControl>()
     const modeCalls: { name: string, loadPlayerMode: PlayerMode }[] = []
@@ -228,6 +287,10 @@ export function createTestPlayer(options: PlayerOptions = {}, browserOptions: In
         control: controls.get(DEFAULT_CHANNEL) as FakeModeControl,
         controlOf: (name: string) => controls.get(name) as FakeModeControl,
         mode: { calls: modeCalls },
+        // the buffer sources of the context, without the one sample of silence of resume()
+        get sources() { return watched.sources.filter((source) => source.node.buffer?.length !== 1) },
+        automation: (node: GainNode): Automation => automations.get(node) ?? [],
+        connectionsOf: (node: unknown): unknown[] => watched.connections.get(node as AudioNode) ?? [],
         // what got scheduled on a sound's output gain (its fades), in the default channel or another
         automationOf: async (id: SoundId, channel: string = DEFAULT_CHANNEL): Promise<Automation> => {
             const output = await controls.get(channel)?.output(id)

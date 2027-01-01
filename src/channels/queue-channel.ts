@@ -21,7 +21,7 @@ import { createSoundRecord, createSoundView, createIdGenerator } from '../sound.
 import { startProgressLoop } from '../progress.ts'
 import { assertFade, createFade } from '../fade.ts'
 import type { Fade } from '../fade.ts'
-import type { ChannelContext } from './types.ts'
+import type { ChannelContext, ChannelInternal } from './types.ts'
 import type { ChannelGraph } from '../audio-graph.ts'
 import type { Queue } from '../queue.ts'
 import type { SoundRecord } from '../sound.ts'
@@ -59,22 +59,8 @@ export interface QueueChannelSettings {
 }
 
 // a queue and one sound at a time (the default channel is one)
-export interface QueueChannelInternal {
-    // what the app gets
+export interface QueueChannelInternal extends ChannelInternal {
     readonly channel: QueueChannel
-    // ajax and fetch mode
-    readonly usesWebAudio: boolean
-    // a sound plays or seeks
-    isPlaying(): boolean
-    // the page got hidden (visibility watch, pause action): pauses the sound that plays
-    hide(): void
-    // the page shows again: plays the sound hide() paused, unless the app acted on this channel meanwhile
-    show(): void
-    // during a user interaction (the audio element of iOS)
-    unlock(): void
-    // halts every sound, frees the mode and the channel's nodes; afterwards the channel's
-    // functions throw disconnected
-    dispose(): void
 }
 
 export function createQueueChannel(context: ChannelContext, settings: QueueChannelSettings, createMode: (graph: ChannelGraph) => PlaybackMode): QueueChannelInternal {
@@ -764,6 +750,9 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
         },
         unlock: () => {
             mode.unlock?.()
+        },
+        stop: async (fadeOptions) => {
+            await channel.stop(fadeOptions)
         },
         dispose: () => {
             removed = true

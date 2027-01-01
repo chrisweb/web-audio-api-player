@@ -6,6 +6,7 @@ test('should expose the public api', async () => {
         'AFTER_LOADING_PLAY',
         'AFTER_LOADING_SEEK',
         'CHANNEL_KIND_QUEUE',
+        'CHANNEL_KIND_SOUNDS',
         'DEFAULT_CHANNEL',
         'PLAYER_MODE_AJAX',
         'PLAYER_MODE_AUDIO',

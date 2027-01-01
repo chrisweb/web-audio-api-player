@@ -369,6 +369,7 @@ player.addSoundToQueue({ soundAttributes: mySoundAttributes })
 * `getAudioContext()` returns the [AudioContext](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext) of the player (it creates it when there is none yet), before the first user interaction it can still be suspended
 * `manuallyUnlockAudio()` unlocks audio, call it inside an event handler of a user interaction (a click for example), see ["locked audio"](#locked-audio-autoplay-and-mobile)
 * `addQueueChannel(options)` adds a [queue channel](#channels): another queue that plays at the same time as the player's own, returns the channel
+* `addSoundsChannel(options)` adds a [sounds channel](#sounds-channels): sounds that overlap (effects, loops), returns the channel
 * `getChannel(name?)` returns the channel with that name, or `null`; without a name: the default channel, the one the player's queue functions use
 * `getChannels()` returns every channel, the default channel first, in the order they were added
 * `removeChannel(name)` stops the sounds of a channel and frees them, its functions throw a `disconnected` error afterwards, the default channel can't be removed
@@ -405,6 +406,44 @@ A queue channel (its `kind` is `CHANNEL_KIND_QUEUE`) has the queue and playback 
 * `isPlaying()` true while a sound of the channel plays
 
 The options of `addQueueChannel()` (the `QueueChannelOptions` type): `name` (required, unique, not `DEFAULT_CHANNEL`), `loadPlayerMode`, `volume`, `loopQueue`, `soundsBaseUrl` (default: the player's), `playingProgressIntervalTime`, `playNextOnEnded`, `stopOnReset`, `crossOrigin` (default: the player's), `addAudioElementsToDom`, and the callbacks `onVolumeChange`, `onCurrentSoundChange` and `onQueueChange` of the channel. The `Channel` type is any channel. Errors of every channel go to the player's `onError`, the visibility watch pauses (or mutes) every channel and plays each one again, and the audio context gets suspended only when no channel plays anymore.
+
+### sounds channels
+
+A sounds channel plays sounds that overlap: the effects of a game, a click in an interface, the same footstep several times at once. Its sounds have no queue: a `play()` starts right away (the sound is decoded once, every play gets its own source node) and returns a handle you can keep or forget.
+
+```ts
+const effects = player.addSoundsChannel({ name: 'effects', volume: 80 })
+const step = effects.addSound({ id: 'step', source: { url: '/sounds/step.mp3', codec: 'mp3' }, maxPlays: 4 })
+// download and decode it now, so that the first play starts at once
+await effects.loadSound(step)
+
+// fire and forget
+effects.play('step')
+// or keep the handle
+const engine = effects.play('engine', { loop: true, gain: 0.5, fade: 500 })
+engine.setGain(0.8, { fade: 300 })
+engine.stop({ fade: 1000 })
+
+// a sound that plays once and gets removed
+effects.playOnce({ source: { url: '/sounds/explosion.mp3', codec: 'mp3' } })
+```
+
+A sounds channel (its `kind` is `CHANNEL_KIND_SOUNDS`) has what every channel has (`name`, `kind`, its own volume and mute, `isPlaying()`) and:
+
+* `addSound(attributes)` adds a sound, returns it
+* `getSound(id)` and `getSounds()` return a sound of the channel (or `null`) and all of them
+* `loadSound(sound)` downloads and decodes a sound ahead (a sound or its id), a play of a sound that isn't loaded starts once it is
+* `removeSound(sound)` stops its plays and frees its decoded buffer
+* `play(sound, options?)` plays a sound (a sound or its id), returns a play right away; a sound that isn't in the channel throws an `invalid_argument` [error](#errors), a sound that fails to load or decode goes to `onError`
+* `playOnce(attributes, options?)` adds a sound, plays it and removes it when the play ended
+* `stopSound(sound, options?)` stops every play of a sound, `stop(options?)` every play of the channel, both fade out first with `{ fade: 1500 }`
+* `pause()` and `resume()` pause and resume every play of the channel, each one continues where it was (the visibility watch uses them too)
+
+The attributes of a sound (the `ChannelSoundAttributes` type): `id` (optional, unique in the channel), `source` (one or several, like the sources of a queue sound), `arrayBuffer` or `audioBuffer` (instead of a source), `gain` (0 to 1, default 1), `loop` (default false), `maxPlays` (how many plays of the sound at the same time, at the limit the oldest one stops, default: no limit). A sound (the `ChannelSound` type) tells its `id`, `gain`, `loop`, `maxPlays`, `duration` (null until decoded), `audioBuffer`, `isLoaded` and `playing` (how many of its plays haven't ended), `setGain(gain)` changes its gain.
+
+The options of a play (the `SoundPlayOptions` type): `gain` (0 to 1, default 1), `loop` (default: the sound's), `fade` (ms, it fades in), `offset` (seconds into the sound), `onEnded` (called when the play reached its end by itself). A play (the `SoundPlay` type) has its `sound`, `ended` (true once it is over), `stop(options?)` and `setGain(gain, options?)`. The loudness of a play is its gain × the gain of its sound × the volume of the channel × the master volume.
+
+The options of `addSoundsChannel()` (the `SoundsChannelOptions` type): `name`, `loadPlayerMode` (`PLAYER_MODE_FETCH` by default or `PLAYER_MODE_AJAX`: the sounds get decoded), `volume`, `soundsBaseUrl`, `crossOrigin` (default: the player's) and `onVolumeChange`. While the browser keeps audio locked (before the first user interaction) a play that doesn't loop is lost without an error, a looping one starts once audio runs. A sounds channel never suspends the audio context: its plays start at once.
 
 ### crossfade
 

@@ -18,7 +18,7 @@ test('the README documents the public API', async () => {
     const errors = read('src/errors.ts')
     const readme = read('README.md')
     const names = new Set<string>(Object.keys(await import('../../src/index.ts')))
-    for (const name of ['PlayerOptions', 'Player', 'QueueControls', 'ChannelBase', 'QueueChannelOptions', 'SoundAttributes', 'SoundView', 'PlayOptions', 'SoundsQueueOptions', 'SoundSource']) {
+    for (const name of ['PlayerOptions', 'Player', 'QueueControls', 'ChannelBase', 'QueueChannelOptions', 'SoundsChannel', 'SoundsChannelOptions', 'ChannelSoundAttributes', 'ChannelSound', 'SoundPlayOptions', 'SoundPlay', 'SoundAttributes', 'SoundView', 'PlayOptions', 'SoundsQueueOptions', 'SoundSource']) {
         for (const member of members(types, name)) {
             names.add(member)
         }

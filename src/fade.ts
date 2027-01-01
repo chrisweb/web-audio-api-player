@@ -27,8 +27,9 @@ export function equalPowerCurve(from: number, to: number, points: number): Float
 
 export interface Fade {
     // fades to the gain (0 to 1) in duration ms for a whole fade (0 to 1 or 1 to 0), less from
-    // a gain in between; resolves true once there, false when a newer to() or cancel() took over
-    to(target: number, duration: number): Promise<boolean>
+    // a gain in between (a fade that turns around), or exactly duration ms when not scaled;
+    // resolves true once there, false when a newer to() or cancel() took over
+    to(target: number, duration: number, scaled?: boolean): Promise<boolean>
     // the gain now (the browser's AudioParam value isn't reliable during a curve)
     value(): number
     // holds the gain where it is
@@ -69,13 +70,13 @@ export function createFade(param: AudioParam, now: () => number, environment: Pi
     }
 
     return {
-        to: (target, duration) => {
+        to: (target, duration, scaled = true) => {
             const current = value()
             const time = now()
             stop()
             const from = Math.asin(current)
             const to = Math.asin(target)
-            const seconds = duration / 1000 * Math.abs(to - from) / (Math.PI / 2)
+            const seconds = to === from ? 0 : duration / 1000 * (scaled ? Math.abs(to - from) / (Math.PI / 2) : 1)
             param.cancelScheduledValues(time)
             if (seconds <= 0) {
                 param.setValueAtTime(target, time)

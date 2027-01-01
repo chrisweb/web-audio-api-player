@@ -338,3 +338,21 @@ test('setGain() of a channel graph ramps the channel gain only, dispose() discon
     await graph.dispose()
     await browser.restore()
 })
+
+test('whenRunning() resolves at once for a running context, else once a resume() started it or dispose() ran', async () => {
+    const browser = installBrowser()
+    const graph = createAudioGraph(browserEnvironment(browser.globals), options)
+    let resolved = false
+    const waiting = graph.whenRunning().then(() => { resolved = true })
+    await new Promise((resolve) => { setTimeout(resolve, 10) })
+    assert.equal(resolved, false)
+    await graph.resume()
+    await waiting
+    assert.equal(resolved, true)
+    await graph.whenRunning()
+    await graph.freeze()
+    const afterDispose = graph.whenRunning()
+    await graph.dispose()
+    await afterDispose
+    await browser.restore()
+})

@@ -22,6 +22,7 @@ export {
     SOUND_STATE_SEEKING,
     DEFAULT_CHANNEL,
     CHANNEL_KIND_QUEUE,
+    CHANNEL_KIND_SOUNDS,
 } from './constants.ts'
 export type {
     Player,
@@ -33,6 +34,12 @@ export type {
     QueueChannel,
     QueueChannelOptions,
     FadeOptions,
+    SoundsChannel,
+    SoundsChannelOptions,
+    ChannelSound,
+    ChannelSoundAttributes,
+    SoundPlay,
+    SoundPlayOptions,
     PlayOptions,
     SoundsQueueOptions,
     SoundSource,

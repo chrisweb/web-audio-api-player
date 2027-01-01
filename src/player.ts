@@ -1,5 +1,6 @@
 import {
     DEFAULT_CHANNEL,
+    PLAYER_MODE_AJAX,
     PLAYER_MODE_AUDIO,
     PLAYER_MODE_FETCH,
     VISIBILITY_HIDDEN_ACTION_PAUSE,
@@ -12,6 +13,7 @@ import { attachUnlockListeners } from './unlock.ts'
 import { createSilentMode } from './silent-mode.ts'
 import { assertFade } from './fade.ts'
 import { createQueueChannel } from './channels/queue-channel.ts'
+import { createSoundsChannel } from './channels/sounds-channel.ts'
 import { watchVisibility } from './visibility.ts'
 import { createAudioElementMode } from './modes/audio-element.ts'
 import { createBufferMode } from './modes/buffer.ts'
@@ -20,7 +22,7 @@ import { createFetchLoader } from './modes/fetch-loader.ts'
 import type { Environment } from './environment.ts'
 import type { ChannelGraph } from './audio-graph.ts'
 import type { PlaybackMode } from './modes/types.ts'
-import type { ChannelContext } from './channels/types.ts'
+import type { ChannelContext, ChannelInternal } from './channels/types.ts'
 import type { QueueChannelInternal } from './channels/queue-channel.ts'
 import type {
     Channel,
@@ -29,6 +31,8 @@ import type {
     PlayerOptions,
     QueueChannel,
     QueueChannelOptions,
+    SoundsChannel,
+    SoundsChannelOptions,
     VisibilityHiddenAction,
     CrossOrigin,
     PlayerMode,
@@ -175,7 +179,7 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         }
     }
 
-    const channels: QueueChannelInternal[] = []
+    const channels: ChannelInternal[] = []
     const anyPlaying = (): boolean => channels.some((channel) => channel.isPlaying())
 
     const context: ChannelContext = {
@@ -238,7 +242,8 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
     })
     const main = defaultChannel.channel
 
-    function addQueueChannel(channelOptions: QueueChannelOptions): QueueChannel {
+    // the options every channel has
+    const checkChannelOptions = (channelOptions: { name: string, volume?: number }): void => {
         ensureConnected()
         const { name } = channelOptions
         if (typeof name !== 'string' || name === '' || channels.some((channel) => channel.channel.name === name)) {
@@ -247,6 +252,10 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         if (channelOptions.volume !== undefined) {
             assertVolume(channelOptions.volume)
         }
+    }
+
+    function addQueueChannel(channelOptions: QueueChannelOptions): QueueChannel {
+        checkChannelOptions(channelOptions)
         if (channelOptions.fade !== undefined) {
             assertFade(channelOptions.fade)
         }
@@ -255,6 +264,28 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
             throw new PlayerError('not_supported', reasonForChannel)
         }
         return addChannel(channelOptions).channel
+    }
+
+    function addSoundsChannel(channelOptions: SoundsChannelOptions): SoundsChannel {
+        checkChannelOptions(channelOptions)
+        const loadPlayerMode = channelOptions.loadPlayerMode ?? PLAYER_MODE_FETCH
+        if (loadPlayerMode !== PLAYER_MODE_AJAX && loadPlayerMode !== PLAYER_MODE_FETCH) {
+            throw new PlayerError('invalid_argument', `a sounds channel decodes its sounds: PLAYER_MODE_AJAX or PLAYER_MODE_FETCH, got ${String(loadPlayerMode)}`)
+        }
+        const reasonForChannel = unsupported(environment, loadPlayerMode, true)
+        if (reasonForChannel !== null) {
+            throw new PlayerError('not_supported', reasonForChannel)
+        }
+        const crossOrigin = channelOptions.crossOrigin ?? options.crossOrigin
+        const channel = createSoundsChannel(context, {
+            name: channelOptions.name,
+            volume: channelOptions.volume ?? 100,
+            soundsBaseUrl: channelOptions.soundsBaseUrl ?? options.soundsBaseUrl,
+            volumeTransitionTime: options.volumeTransitionTime,
+            onVolumeChange: channelOptions.onVolumeChange,
+        }, loadPlayerMode === PLAYER_MODE_FETCH ? createFetchLoader(environment, crossOrigin) : createXhrLoader(environment, crossOrigin))
+        channels.push(channel)
+        return channel.channel
     }
 
     async function removeChannel(name: string): Promise<void> {
@@ -270,7 +301,7 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
 
     async function stopAll(fadeOptions?: FadeOptions): Promise<void> {
         ensureConnected()
-        await Promise.all(channels.map((channel) => channel.channel.stop(fadeOptions)))
+        await Promise.all(channels.map((channel) => channel.stop(fadeOptions)))
     }
 
     // ---- the master volume
@@ -402,6 +433,7 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         setFade: main.setFade,
         getFade: main.getFade,
         addQueueChannel,
+        addSoundsChannel,
         getChannel: ((name?: string): Channel | null => name === undefined ? main : channels.find((channel) => channel.channel.name === name)?.channel ?? null) as Player['getChannel'],
         getChannels: () => Object.freeze(channels.map((channel) => channel.channel)),
         removeChannel,

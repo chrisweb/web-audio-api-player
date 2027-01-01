@@ -20,6 +20,7 @@ const SOUND_STATE_SEEKING = 'sound_state_seeking';
 // the name of the player's own queue channel
 const DEFAULT_CHANNEL = 'default';
 const CHANNEL_KIND_QUEUE = 'channel_kind_queue';
+const CHANNEL_KIND_SOUNDS = 'channel_kind_sounds';
 
 // the one class of the API, so that users can check errors with instanceof
 class PlayerError extends Error {
@@ -131,6 +132,14 @@ function createAudioGraph(environment, options) {
     let gain = options.gain;
     // a suspend() that hasn't finished: the state still says running (Firefox)
     let suspending = null;
+    let runningWaiters = [];
+    const notifyRunning = () => {
+        const waiters = runningWaiters;
+        runningWaiters = [];
+        for (const waiter of waiters) {
+            waiter();
+        }
+    };
     const contextNow = () => {
         if (context === null || context.state === 'closed') {
             context = environment.createAudioContext();
@@ -153,6 +162,7 @@ function createAudioGraph(environment, options) {
         // browsers without resume() run their context right away; a running context with a
         // pending suspend() still needs resume(), the browser runs them in order
         if ((audioContext.state === 'running' && suspending === null) || typeof audioContext.resume !== 'function') {
+            notifyRunning();
             return audioContext;
         }
         const allowed = environment.isAudioAllowed();
@@ -177,6 +187,7 @@ function createAudioGraph(environment, options) {
         if (audioContext.state !== 'running') {
             throw notAllowed();
         }
+        notifyRunning();
         return audioContext;
     };
     const getMasterGain = async () => {
@@ -215,7 +226,16 @@ function createAudioGraph(environment, options) {
         unlock: async () => {
             await resume();
         },
+        whenRunning: () => new Promise((resolve) => {
+            if (context !== null && context.state === 'running' && suspending === null) {
+                resolve();
+            }
+            else {
+                runningWaiters.push(resolve);
+            }
+        }),
         dispose: async () => {
+            notifyRunning();
             if (masterGain !== null) {
                 masterGain.disconnect();
                 masterGain = null;
@@ -521,13 +541,13 @@ function createFade(param, now, environment) {
         }
     };
     return {
-        to: (target, duration) => {
+        to: (target, duration, scaled = true) => {
             const current = value();
             const time = now();
             stop();
             const from = Math.asin(current);
             const to = Math.asin(target);
-            const seconds = duration / 1000 * Math.abs(to - from) / (Math.PI / 2);
+            const seconds = to === from ? 0 : duration / 1000 * (scaled ? Math.abs(to - from) / (Math.PI / 2) : 1);
             param.cancelScheduledValues(time);
             if (seconds <= 0) {
                 param.setValueAtTime(target, time);
@@ -1446,6 +1466,9 @@ function createQueueChannel(context, settings, createMode) {
             var _a;
             (_a = mode.unlock) === null || _a === void 0 ? void 0 : _a.call(mode);
         },
+        stop: async (fadeOptions) => {
+            await channel.stop(fadeOptions);
+        },
         dispose: () => {
             removed = true;
             operation += 1;
@@ -1457,6 +1480,481 @@ function createQueueChannel(context, settings, createMode) {
                 haltRecord(record);
             }
             mode.dispose();
+            channelGraph.dispose();
+        },
+    };
+}
+
+// a PlayerError of a loader gets the id of the sound it loaded
+function withSoundId(error, soundId) {
+    if (error instanceof PlayerError && error.soundId === null) {
+        return new PlayerError(error.code, error.message, { soundId, cause: error.cause });
+    }
+    return error;
+}
+// decodeAudioData returns a promise only since Safari 14.1 (iOS 14.5), the browsers with only
+// webkitAudioContext (environment.ts) need its callbacks; newer ones may also settle the promise
+function decode(context, data) {
+    return new Promise((resolve, reject) => {
+        const returned = context.decodeAudioData(data, resolve, reject);
+        returned === null || returned === void 0 ? void 0 : returned.then(resolve, reject);
+    });
+}
+
+const assertPlayGain = (gain) => {
+    if (!Number.isFinite(gain) || gain < 0 || gain > 1) {
+        throw new PlayerError('invalid_argument', `the gain of a play is a number from 0 to 1, got ${String(gain)}`);
+    }
+    return gain;
+};
+const assertSoundGain = (gain, soundId) => {
+    if (!Number.isFinite(gain) || gain < 0) {
+        throw new PlayerError('invalid_argument', `the gain must be a number from 0, got ${String(gain)}`, { soundId });
+    }
+    return gain;
+};
+// sounds that overlap: every play is a new AudioBufferSourceNode from the sound's decoded buffer.
+// A sounds channel never suspends the audio context (effects have to start at once)
+function createSoundsChannel(context, settings, load) {
+    const { environment, graph, silentMode, reportError, safely } = context;
+    const channelGraph = createChannelGraph(graph, { gain: volumeToGain(settings.volume), volumeTransitionTime: settings.volumeTransitionTime });
+    const sounds = [];
+    const generateId = createIdGenerator();
+    let volume = settings.volume;
+    let muted = false;
+    let removed = false;
+    let pausedByVisibility = false;
+    const ensureConnected = () => {
+        context.ensureConnected();
+        if (removed) {
+            throw new PlayerError('disconnected', `the channel ${settings.name} was removed`);
+        }
+    };
+    const find = (sound) => {
+        const entry = sounds.find((item) => typeof sound === 'object' ? item.view === sound : item.id === sound);
+        if (entry === undefined) {
+            throw new PlayerError('invalid_argument', `this sound is not in the channel ${settings.name}`);
+        }
+        return entry;
+    };
+    // (flatMap is ES2019)
+    const allPlays = () => sounds.reduce((plays, entry) => plays.concat(entry.plays), []);
+    const isPlaying = () => allPlays().some((play) => play.state === 'playing' || play.state === 'pending');
+    // ---- loading
+    const loadEntry = (entry) => {
+        var _a;
+        if (entry.audioBuffer !== null) {
+            return Promise.resolve();
+        }
+        (_a = entry.loading) !== null && _a !== void 0 ? _a : (entry.loading = (async () => {
+            const controller = new AbortController();
+            entry.controller = controller;
+            try {
+                let data = entry.arrayBuffer;
+                if (data === null) {
+                    const chosen = chooseSource(entry.sources, settings.soundsBaseUrl, environment.canPlayType, entry.id);
+                    try {
+                        data = await load(chosen.url, controller.signal, () => { });
+                    }
+                    catch (error) {
+                        throw withSoundId(error, entry.id);
+                    }
+                }
+                const audioContext = await graph.getContext();
+                let audioBuffer;
+                try {
+                    // decoding detaches the array buffer, decode a copy to keep it
+                    audioBuffer = await decode(audioContext, data.slice(0));
+                }
+                catch (error) {
+                    throw new PlayerError('decode_failed', `sound "${String(entry.id)}" could not be decoded`, { soundId: entry.id, cause: error });
+                }
+                // (removeSound() may have come in meanwhile)
+                if (!controller.signal.aborted) {
+                    entry.audioBuffer = audioBuffer;
+                    entry.arrayBuffer = null;
+                }
+            }
+            finally {
+                entry.loading = null;
+                entry.controller = null;
+            }
+        })());
+        return entry.loading;
+    };
+    // ---- plays
+    // the play is over: its nodes go, onEnded when it reached its end by itself
+    const endPlay = (play, reachedEnd) => {
+        var _a, _b;
+        if (play.state === 'ended') {
+            return;
+        }
+        play.state = 'ended';
+        (_a = play.fade) === null || _a === void 0 ? void 0 : _a.cancel();
+        const source = play.source;
+        if (source !== null) {
+            play.source = null;
+            source.onended = null;
+            source.stop();
+        }
+        (_b = play.node) === null || _b === void 0 ? void 0 : _b.disconnect();
+        play.node = null;
+        const entry = play.sound;
+        entry.plays.splice(entry.plays.indexOf(play), 1);
+        if (reachedEnd && play.onEnded !== undefined) {
+            safely(play.onEnded);
+        }
+        if (entry.once && entry.plays.length === 0) {
+            removeEntry(entry);
+        }
+        context.pauseSilentModeWhenIdle();
+    };
+    const startSource = async (play) => {
+        var _a;
+        const entry = play.sound;
+        const output = await channelGraph.getSoundOutput(entry);
+        if (entry.output !== output) {
+            output.gain.value = entry.gain;
+            entry.output = output;
+        }
+        const audioBuffer = entry.audioBuffer;
+        if (play.state !== 'pending' || audioBuffer === null) {
+            return;
+        }
+        const audioContext = output.context;
+        if (play.node === null) {
+            const node = audioContext.createGain();
+            node.gain.value = play.fadeIn > 0 ? 0 : play.gain;
+            node.connect(output);
+            play.node = node;
+            play.fade = createFade(node.gain, () => audioContext.currentTime, environment);
+        }
+        const source = audioContext.createBufferSource();
+        source.buffer = audioBuffer;
+        source.loop = play.loop;
+        source.connect(play.node);
+        source.onended = () => {
+            if (play.source === source) {
+                play.source = null;
+                endPlay(play, true);
+            }
+        };
+        const offset = play.loop ? play.offset % audioBuffer.duration : Math.min(play.offset, audioBuffer.duration);
+        source.start(0, offset);
+        play.source = source;
+        play.offset = offset;
+        play.startedAt = audioContext.currentTime;
+        play.state = 'playing';
+        if (play.fadeIn > 0) {
+            void ((_a = play.fade) === null || _a === void 0 ? void 0 : _a.to(play.gain, play.fadeIn, false));
+            play.fadeIn = 0;
+        }
+    };
+    // loads, waits for the context, starts: a play the browser doesn't allow yet ends, unless it
+    // loops (it starts once audio runs: the next play() or unlock in a user interaction)
+    const start = async (play, resuming) => {
+        try {
+            await loadEntry(play.sound);
+        }
+        catch (error) {
+            if (play.state !== 'ended') {
+                endPlay(play, false);
+                if (!isAbortError(error)) {
+                    reportError(toPlayerError(error, play.sound.id));
+                }
+            }
+            return;
+        }
+        try {
+            await resuming;
+        }
+        catch (_a) {
+            if (!play.loop) {
+                endPlay(play, false);
+                return;
+            }
+            await graph.whenRunning();
+        }
+        await startSource(play);
+    };
+    const stopPlay = (play, fade) => {
+        if (fade > 0 && play.state === 'playing' && play.fade !== null) {
+            play.fade.to(0, fade, false).then((reached) => {
+                if (reached) {
+                    endPlay(play, false);
+                }
+            }).catch(reportError);
+            return;
+        }
+        endPlay(play, false);
+    };
+    // every play that plays keeps its position, true if one did
+    const pauseAll = () => {
+        let paused = false;
+        for (const play of allPlays()) {
+            if (play.state === 'playing' && play.source !== null) {
+                const source = play.source;
+                play.offset += source.context.currentTime - play.startedAt;
+                play.source = null;
+                source.onended = null;
+                source.stop();
+                play.state = 'paused';
+                paused = true;
+            }
+        }
+        if (paused) {
+            context.pauseSilentModeWhenIdle();
+        }
+        return paused;
+    };
+    const resumeAll = () => {
+        const paused = allPlays().filter((play) => play.state === 'paused');
+        if (paused.length > 0) {
+            const resuming = graph.resume();
+            resuming.catch(() => { });
+            silentMode.play(true);
+            for (const play of paused) {
+                play.state = 'pending';
+                start(play, resuming).catch(reportError);
+            }
+        }
+    };
+    function play(sound, options = {}) {
+        var _a, _b, _c, _d;
+        ensureConnected();
+        const entry = find(sound);
+        const gain = assertPlayGain((_a = options.gain) !== null && _a !== void 0 ? _a : 1);
+        const fadeIn = assertFade((_b = options.fade) !== null && _b !== void 0 ? _b : 0);
+        const offset = (_c = options.offset) !== null && _c !== void 0 ? _c : 0;
+        if (!Number.isFinite(offset) || offset < 0) {
+            throw new PlayerError('invalid_argument', `the offset is a number of seconds from 0, got ${String(offset)}`, { soundId: entry.id });
+        }
+        pausedByVisibility = false;
+        // during the user interaction that called play(): the audio context (Safari) and the
+        // silent element of older iOS versions
+        const resuming = graph.resume();
+        resuming.catch(() => { });
+        silentMode.play(true);
+        const entryPlay = {
+            sound: entry,
+            gain,
+            loop: (_d = options.loop) !== null && _d !== void 0 ? _d : entry.loop,
+            fadeIn,
+            offset,
+            startedAt: 0,
+            state: 'pending',
+            source: null,
+            node: null,
+            fade: null,
+            onEnded: options.onEnded,
+            handle: {
+                get sound() { return entry.view; },
+                get ended() { return entryPlay.state === 'ended'; },
+                stop: (fadeOptions) => {
+                    var _a;
+                    stopPlay(entryPlay, assertFade((_a = fadeOptions === null || fadeOptions === void 0 ? void 0 : fadeOptions.fade) !== null && _a !== void 0 ? _a : 0));
+                },
+                setGain: (newGain, fadeOptions) => {
+                    var _a, _b;
+                    entryPlay.gain = assertPlayGain(newGain);
+                    const fade = assertFade((_a = fadeOptions === null || fadeOptions === void 0 ? void 0 : fadeOptions.fade) !== null && _a !== void 0 ? _a : 0);
+                    void ((_b = entryPlay.fade) === null || _b === void 0 ? void 0 : _b.to(newGain, fade, false));
+                },
+            },
+        };
+        entry.plays.push(entryPlay);
+        // the limit of the sound: the oldest play stops
+        if (entry.maxPlays !== null && entry.plays.length > entry.maxPlays) {
+            endPlay(entry.plays[0], false);
+        }
+        start(entryPlay, resuming).catch(reportError);
+        return entryPlay.handle;
+    }
+    // ---- sounds
+    function addSound(attributes) {
+        var _a, _b, _c, _d, _e, _f;
+        ensureConnected();
+        const id = (_a = attributes.id) !== null && _a !== void 0 ? _a : generateId();
+        if (sounds.some((item) => item.id === id)) {
+            throw new PlayerError('invalid_argument', `the channel ${settings.name} already has a sound "${String(id)}"`, { soundId: id });
+        }
+        const maxPlays = (_b = attributes.maxPlays) !== null && _b !== void 0 ? _b : null;
+        if (maxPlays !== null && (!Number.isInteger(maxPlays) || maxPlays < 1)) {
+            throw new PlayerError('invalid_argument', `maxPlays is a whole number from 1, got ${String(maxPlays)}`, { soundId: id });
+        }
+        const source = attributes.source;
+        const entry = {
+            id,
+            sources: source === undefined ? [] : Array.isArray(source) ? [...source] : [source],
+            arrayBuffer: (_c = attributes.arrayBuffer) !== null && _c !== void 0 ? _c : null,
+            audioBuffer: (_d = attributes.audioBuffer) !== null && _d !== void 0 ? _d : null,
+            gain: assertSoundGain((_e = attributes.gain) !== null && _e !== void 0 ? _e : 1, id),
+            loop: (_f = attributes.loop) !== null && _f !== void 0 ? _f : false,
+            maxPlays,
+            once: false,
+            loading: null,
+            controller: null,
+            output: null,
+            plays: [],
+            view: null,
+        };
+        entry.view = Object.freeze({
+            get id() { return entry.id; },
+            get gain() { return entry.gain; },
+            get loop() { return entry.loop; },
+            get maxPlays() { return entry.maxPlays; },
+            get duration() { var _a, _b; return (_b = (_a = entry.audioBuffer) === null || _a === void 0 ? void 0 : _a.duration) !== null && _b !== void 0 ? _b : null; },
+            get audioBuffer() { return entry.audioBuffer; },
+            get isLoaded() { return entry.audioBuffer !== null; },
+            get playing() { return entry.plays.length; },
+            setGain: (gain) => {
+                entry.gain = assertSoundGain(gain, entry.id);
+                if (entry.output !== null) {
+                    entry.output.gain.value = gain;
+                }
+            },
+        });
+        sounds.push(entry);
+        return entry.view;
+    }
+    function removeEntry(entry) {
+        var _a;
+        const index = sounds.indexOf(entry);
+        if (index === -1) {
+            return;
+        }
+        sounds.splice(index, 1);
+        (_a = entry.controller) === null || _a === void 0 ? void 0 : _a.abort();
+        for (const play of [...entry.plays]) {
+            endPlay(play, false);
+        }
+        channelGraph.releaseSoundOutput(entry);
+        entry.output = null;
+        entry.audioBuffer = null;
+        entry.arrayBuffer = null;
+    }
+    // ---- the channel's volume
+    const applyGain = () => channelGraph.setGain(muted ? 0 : volumeToGain(volume));
+    const emitVolumeChange = () => {
+        const callback = settings.onVolumeChange;
+        if (callback !== undefined) {
+            safely(() => callback(volume, muted));
+        }
+    };
+    const setMuted = async (mutedNow) => {
+        ensureConnected();
+        if (muted !== mutedNow) {
+            muted = mutedNow;
+            await applyGain();
+            emitVolumeChange();
+        }
+    };
+    const stopAll = (fadeOptions) => {
+        var _a;
+        ensureConnected();
+        const fade = assertFade((_a = fadeOptions === null || fadeOptions === void 0 ? void 0 : fadeOptions.fade) !== null && _a !== void 0 ? _a : 0);
+        pausedByVisibility = false;
+        for (const entryPlay of allPlays()) {
+            stopPlay(entryPlay, fade);
+        }
+    };
+    const channel = {
+        name: settings.name,
+        kind: CHANNEL_KIND_SOUNDS,
+        addSound,
+        getSound: (id) => { var _a, _b; return (_b = (_a = sounds.find((item) => item.id === id)) === null || _a === void 0 ? void 0 : _a.view) !== null && _b !== void 0 ? _b : null; },
+        getSounds: () => Object.freeze(sounds.map((entry) => entry.view)),
+        loadSound: async (sound) => {
+            ensureConnected();
+            const entry = find(sound);
+            try {
+                await loadEntry(entry);
+            }
+            catch (error) {
+                // removeSound() came in
+                if (isAbortError(error)) {
+                    return entry.view;
+                }
+                throw toPlayerError(error, entry.id);
+            }
+            return entry.view;
+        },
+        removeSound: (sound) => {
+            ensureConnected();
+            removeEntry(find(sound));
+        },
+        play,
+        playOnce: (attributes, options) => {
+            const view = addSound(attributes);
+            const entry = find(view);
+            entry.once = true;
+            try {
+                return play(view, options);
+            }
+            catch (error) {
+                removeEntry(entry);
+                throw error;
+            }
+        },
+        stopSound: (sound, fadeOptions) => {
+            var _a;
+            ensureConnected();
+            const entry = find(sound);
+            const fade = assertFade((_a = fadeOptions === null || fadeOptions === void 0 ? void 0 : fadeOptions.fade) !== null && _a !== void 0 ? _a : 0);
+            for (const entryPlay of [...entry.plays]) {
+                stopPlay(entryPlay, fade);
+            }
+        },
+        stop: stopAll,
+        pause: () => {
+            ensureConnected();
+            pausedByVisibility = false;
+            pauseAll();
+        },
+        resume: () => {
+            ensureConnected();
+            pausedByVisibility = false;
+            resumeAll();
+        },
+        setVolume: async (newVolume) => {
+            ensureConnected();
+            assertVolume(newVolume);
+            volume = newVolume;
+            // while muted the gain stays at 0, unMute() applies the new volume
+            if (!muted) {
+                await applyGain();
+            }
+            emitVolumeChange();
+            return volume;
+        },
+        getVolume: () => volume,
+        mute: () => setMuted(true),
+        unMute: () => setMuted(false),
+        isMuted: () => muted,
+        isPlaying,
+    };
+    return {
+        channel,
+        usesWebAudio: true,
+        isPlaying,
+        hide: () => {
+            pausedByVisibility = pauseAll();
+        },
+        show: () => {
+            if (pausedByVisibility) {
+                pausedByVisibility = false;
+                resumeAll();
+            }
+        },
+        unlock: () => { },
+        stop: async (fadeOptions) => {
+            stopAll(fadeOptions);
+        },
+        dispose: () => {
+            removed = true;
+            for (const entry of [...sounds]) {
+                removeEntry(entry);
+            }
             channelGraph.dispose();
         },
     };
@@ -1779,20 +2277,6 @@ function createAudioElementMode(graph, environment, options) {
     };
 }
 
-function withSoundId(error, sound) {
-    if (error instanceof PlayerError && error.soundId === null) {
-        return new PlayerError(error.code, error.message, { soundId: sound.id, cause: error.cause });
-    }
-    return error;
-}
-// decodeAudioData returns a promise only since Safari 14.1 (iOS 14.5), the browsers with only
-// webkitAudioContext (environment.ts) need its callbacks; newer ones may also settle the promise
-function decode(context, data) {
-    return new Promise((resolve, reject) => {
-        const returned = context.decodeAudioData(data, resolve, reject);
-        returned === null || returned === void 0 ? void 0 : returned.then(resolve, reject);
-    });
-}
 // PLAYER_MODE_AJAX (and fetch): the whole file gets loaded and decoded,
 // it plays through an AudioBufferSourceNode
 function createBufferMode(graph, load) {
@@ -1888,7 +2372,7 @@ function createBufferMode(graph, load) {
                     arrayBuffer = await load(sound.url, signal, onProgress);
                 }
                 catch (error) {
-                    throw withSoundId(error, sound);
+                    throw withSoundId(error, sound.id);
                 }
                 sound.arrayBuffer = arrayBuffer;
             }
@@ -2226,8 +2710,8 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         onQueueChange: userOptions.onQueueChange,
     });
     const main = defaultChannel.channel;
-    function addQueueChannel(channelOptions) {
-        var _a;
+    // the options every channel has
+    const checkChannelOptions = (channelOptions) => {
         ensureConnected();
         const { name } = channelOptions;
         if (typeof name !== 'string' || name === '' || channels.some((channel) => channel.channel.name === name)) {
@@ -2236,6 +2720,10 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         if (channelOptions.volume !== undefined) {
             assertVolume(channelOptions.volume);
         }
+    };
+    function addQueueChannel(channelOptions) {
+        var _a;
+        checkChannelOptions(channelOptions);
         if (channelOptions.fade !== undefined) {
             assertFade(channelOptions.fade);
         }
@@ -2244,6 +2732,28 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
             throw new PlayerError('not_supported', reasonForChannel);
         }
         return addChannel(channelOptions).channel;
+    }
+    function addSoundsChannel(channelOptions) {
+        var _a, _b, _c, _d;
+        checkChannelOptions(channelOptions);
+        const loadPlayerMode = (_a = channelOptions.loadPlayerMode) !== null && _a !== void 0 ? _a : PLAYER_MODE_FETCH;
+        if (loadPlayerMode !== PLAYER_MODE_AJAX && loadPlayerMode !== PLAYER_MODE_FETCH) {
+            throw new PlayerError('invalid_argument', `a sounds channel decodes its sounds: PLAYER_MODE_AJAX or PLAYER_MODE_FETCH, got ${String(loadPlayerMode)}`);
+        }
+        const reasonForChannel = unsupported(environment, loadPlayerMode, true);
+        if (reasonForChannel !== null) {
+            throw new PlayerError('not_supported', reasonForChannel);
+        }
+        const crossOrigin = (_b = channelOptions.crossOrigin) !== null && _b !== void 0 ? _b : options.crossOrigin;
+        const channel = createSoundsChannel(context, {
+            name: channelOptions.name,
+            volume: (_c = channelOptions.volume) !== null && _c !== void 0 ? _c : 100,
+            soundsBaseUrl: (_d = channelOptions.soundsBaseUrl) !== null && _d !== void 0 ? _d : options.soundsBaseUrl,
+            volumeTransitionTime: options.volumeTransitionTime,
+            onVolumeChange: channelOptions.onVolumeChange,
+        }, loadPlayerMode === PLAYER_MODE_FETCH ? createFetchLoader(environment, crossOrigin) : createXhrLoader(environment, crossOrigin));
+        channels.push(channel);
+        return channel.channel;
     }
     async function removeChannel(name) {
         ensureConnected();
@@ -2257,7 +2767,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
     }
     async function stopAll(fadeOptions) {
         ensureConnected();
-        await Promise.all(channels.map((channel) => channel.channel.stop(fadeOptions)));
+        await Promise.all(channels.map((channel) => channel.stop(fadeOptions)));
     }
     // ---- the master volume
     const emitVolumeChange = () => {
@@ -2376,6 +2886,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         setFade: main.setFade,
         getFade: main.getFade,
         addQueueChannel,
+        addSoundsChannel,
         getChannel: ((name) => { var _a, _b; return name === undefined ? main : (_b = (_a = channels.find((channel) => channel.channel.name === name)) === null || _a === void 0 ? void 0 : _a.channel) !== null && _b !== void 0 ? _b : null; }),
         getChannels: () => Object.freeze(channels.map((channel) => channel.channel)),
         removeChannel,
@@ -2413,5 +2924,5 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
     };
 }
 
-export { AFTER_LOADING_PLAY, AFTER_LOADING_SEEK, CHANNEL_KIND_QUEUE, DEFAULT_CHANNEL, PLAYER_MODE_AJAX, PLAYER_MODE_AUDIO, PLAYER_MODE_FETCH, PLAY_SOUND_FIRST, PLAY_SOUND_LAST, PLAY_SOUND_NEXT, PLAY_SOUND_PREVIOUS, PlayerError, SOUND_STATE_LOADING, SOUND_STATE_PAUSED, SOUND_STATE_PLAYING, SOUND_STATE_SEEKING, SOUND_STATE_STOPPED, VISIBILITY_HIDDEN_ACTION_MUTE, VISIBILITY_HIDDEN_ACTION_PAUSE, WHERE_IN_QUEUE_AT_END, WHERE_IN_QUEUE_AT_START, createPlayer, isSupported };
+export { AFTER_LOADING_PLAY, AFTER_LOADING_SEEK, CHANNEL_KIND_QUEUE, CHANNEL_KIND_SOUNDS, DEFAULT_CHANNEL, PLAYER_MODE_AJAX, PLAYER_MODE_AUDIO, PLAYER_MODE_FETCH, PLAY_SOUND_FIRST, PLAY_SOUND_LAST, PLAY_SOUND_NEXT, PLAY_SOUND_PREVIOUS, PlayerError, SOUND_STATE_LOADING, SOUND_STATE_PAUSED, SOUND_STATE_PLAYING, SOUND_STATE_SEEKING, SOUND_STATE_STOPPED, VISIBILITY_HIDDEN_ACTION_MUTE, VISIBILITY_HIDDEN_ACTION_PAUSE, WHERE_IN_QUEUE_AT_END, WHERE_IN_QUEUE_AT_START, createPlayer, isSupported };
 //# sourceMappingURL=index.js.map

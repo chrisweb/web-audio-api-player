@@ -28,3 +28,4 @@ export const SOUND_STATE_SEEKING = 'sound_state_seeking'
 export const DEFAULT_CHANNEL = 'default'
 
 export const CHANNEL_KIND_QUEUE = 'channel_kind_queue'
+export const CHANNEL_KIND_SOUNDS = 'channel_kind_sounds'
