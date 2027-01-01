@@ -44,7 +44,7 @@ const USED_APIS = [
     // audio-graph.ts, unlock
     'api.AudioContext.resume', 'api.AudioContext.suspend', 'api.AudioContext.close', 'api.BaseAudioContext.state',
     'api.BaseAudioContext.currentTime', 'api.BaseAudioContext.destination', 'api.BaseAudioContext.createGain',
-    'api.BaseAudioContext.createBuffer', 'api.AudioParam.setTargetAtTime', 'api.GainNode.gain', 'api.AudioNode.connect', 'api.AudioNode.disconnect',
+    'api.BaseAudioContext.createBuffer', 'api.AudioParam.setTargetAtTime', 'api.AudioParam.setValueAtTime', 'api.AudioParam.linearRampToValueAtTime', 'api.AudioParam.cancelScheduledValues', 'api.GainNode.gain', 'api.AudioNode.connect', 'api.AudioNode.disconnect',
     // modes/buffer.ts
     // decodeAudioData through its callbacks: its promise is missing before Safari 14.1
     'api.BaseAudioContext.decodeAudioData', 'api.BaseAudioContext.createBufferSource', 'api.AudioBufferSourceNode.buffer',

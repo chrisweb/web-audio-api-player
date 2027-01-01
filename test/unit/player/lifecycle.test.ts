@@ -178,9 +178,9 @@ test('unlock on the first user interaction, and manuallyUnlockAudio', async () =
     const document = t.browser.window.document as unknown as Document
     document.dispatchEvent(new t.browser.window.Event('touchend') as unknown as Event)
     await settle()
-    assert.deepEqual(t.control.calls, ['unlock'])
+    assert.equal(t.control.unlocks, 1)
     await t.player.manuallyUnlockAudio()
-    assert.deepEqual(t.control.calls, ['unlock', 'unlock'])
+    assert.equal(t.control.unlocks, 2)
     await t.restore()
 })
 

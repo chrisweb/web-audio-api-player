@@ -222,6 +222,7 @@ for (const browserName of browserNames()) {
                 ['select[name="hidden"]', 'pause', '', ['visibilityWatch']],
                 ['select[name="hidden"]', 'mute', '', ['visibilityWatch', 'visibilityHiddenAction']],
                 ['input[name="playInSilentMode"]', false, true, ['playInSilentMode']],
+                ['input[name="fade"]', '1500', '0', ['fade']],
             ]
             for (const [selector, value, reset, expected] of settings) {
                 const set = async (newValue) => {
@@ -248,6 +249,49 @@ for (const browserName of browserNames()) {
                 await set(reset)
                 assert.deepEqual(await check(`${selector} back`), [], selector)
             }
+            assert.deepEqual(errors, [])
+        })
+
+        test('the crossfade setting: Next while a song plays crossfades (two sources play during the fade, one after it), the code shows the fade', async () => {
+            const { page, errors } = await openDemo(browser)
+            await page.$eval('input[name="fade"]', (input) => {
+                input.value = '1500'
+                input.dispatchEvent(new Event('input', { bubbles: true }))
+                input.dispatchEvent(new Event('change', { bubbles: true }))
+            })
+            assert.ok((await text(page, '#code')).includes('fade: 1500,'))
+            await page.click('#play')
+            await waitPlaying(page, 1)
+            await page.click('#next')
+            // both songs play while the new one fades in
+            await page.waitForFunction(() => window.__playing.size === 2, null, { timeout: 15000 })
+            await page.waitForFunction(() => window.__playing.size === 1, null, { timeout: 15000 })
+            assert.ok((await text(page, '#now-playing')).includes(playlist[1].title))
+            assert.deepEqual(errors, [])
+        })
+
+        test('the effects pad plays over the music: the song keeps playing, two quick clicks overlap, the code shows the effects channel', async () => {
+            const { page, errors } = await openDemo(browser)
+            assert.ok(!(await text(page, '#code')).includes('addSoundsChannel'))
+            await page.click('#play')
+            await waitPlaying(page, 1)
+            const before = seconds(await text(page, '#time'))
+            await page.click('button[data-effect="chord"]')
+            await page.click('button[data-effect="chord"]')
+            // the song and two chords
+            await page.waitForFunction(() => window.__playing.size === 3, null, { timeout: 15000 })
+            await waitPlaying(page, before)
+            assert.ok((await text(page, '#code')).includes('addSoundsChannel'))
+            for (const effect of ['blip', 'noise']) {
+                await page.click(`button[data-effect="${effect}"]`)
+            }
+            // the effects volume
+            await page.$eval('input[name="effectsVolume"]', (input) => {
+                input.value = '30'
+                input.dispatchEvent(new Event('input', { bubbles: true }))
+                input.dispatchEvent(new Event('change', { bubbles: true }))
+            })
+            assert.ok((await text(page, '#code')).includes('volume: 30'))
             assert.deepEqual(errors, [])
         })
 

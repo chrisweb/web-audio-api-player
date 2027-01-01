@@ -1,6 +1,7 @@
 import { PlayerError } from '../errors.ts'
 import { throwIfAborted } from './abort.ts'
-import type { AudioGraph } from '../audio-graph.ts'
+import { decode, withSoundId } from './decode.ts'
+import type { ChannelGraph } from '../audio-graph.ts'
 import type { SoundRecord } from '../sound.ts'
 import type { PlaybackMode } from './types.ts'
 import type { Loader } from './xhr-loader.ts'
@@ -20,25 +21,9 @@ interface BufferHandle {
     generation: number
 }
 
-function withSoundId(error: unknown, sound: SoundRecord): unknown {
-    if (error instanceof PlayerError && error.soundId === null) {
-        return new PlayerError(error.code, error.message, { soundId: sound.id, cause: error.cause })
-    }
-    return error
-}
-
-// decodeAudioData returns a promise only since Safari 14.1 (iOS 14.5), the browsers with only
-// webkitAudioContext (environment.ts) need its callbacks; newer ones may also settle the promise
-function decode(context: BaseAudioContext, data: ArrayBuffer): Promise<AudioBuffer> {
-    return new Promise<AudioBuffer>((resolve, reject) => {
-        const returned: Promise<AudioBuffer> | undefined = context.decodeAudioData(data, resolve, reject)
-        returned?.then(resolve, reject)
-    })
-}
-
 // PLAYER_MODE_AJAX (and fetch): the whole file gets loaded and decoded,
 // it plays through an AudioBufferSourceNode
-export function createBufferMode(graph: AudioGraph, load: Loader): PlaybackMode {
+export function createBufferMode(graph: ChannelGraph, load: Loader): PlaybackMode {
 
     const handles = new Map<SoundRecord, BufferHandle>()
 
@@ -75,14 +60,14 @@ export function createBufferMode(graph: AudioGraph, load: Loader): PlaybackMode 
         handle.generation += 1
         const generation = handle.generation
         const context = await graph.getContext()
-        const masterGain = await graph.getMasterGain()
+        const output = await graph.getSoundOutput(sound)
         if (handle.generation !== generation) {
             return false
         }
         if (handle.gain === null) {
             handle.gain = context.createGain()
             handle.gain.gain.value = sound.gain
-            handle.gain.connect(masterGain)
+            handle.gain.connect(output)
         }
         stopSource(handle)
         const audioBuffer = sound.audioBuffer as AudioBuffer
@@ -119,10 +104,11 @@ export function createBufferMode(graph: AudioGraph, load: Loader): PlaybackMode 
         stop(sound)
         handles.get(sound)?.gain?.disconnect()
         handles.delete(sound)
+        graph.releaseSoundOutput(sound)
     }
 
     return {
-        preloads: true,
+        evicts: () => null,
         isLoaded: (sound) => sound.audioBuffer !== null,
         load: async (sound, signal, onProgress) => {
             if (sound.audioBuffer !== null) {
@@ -136,7 +122,7 @@ export function createBufferMode(graph: AudioGraph, load: Loader): PlaybackMode 
                 try {
                     arrayBuffer = await load(sound.url, signal, onProgress)
                 } catch (error) {
-                    throw withSoundId(error, sound)
+                    throw withSoundId(error, sound.id)
                 }
                 sound.arrayBuffer = arrayBuffer
             }

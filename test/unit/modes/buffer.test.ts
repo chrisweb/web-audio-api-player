@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createBufferMode } from '../../../src/modes/buffer.ts'
-import { createAudioGraph } from '../../../src/audio-graph.ts'
+import { createAudioGraph, createChannelGraph } from '../../../src/audio-graph.ts'
 import { browserEnvironment } from '../../../src/environment.ts'
 import { createSoundRecord } from '../../../src/sound.ts'
 import { PlayerError } from '../../../src/errors.ts'
@@ -25,7 +25,7 @@ async function setup(loader: Loader = async (_url, _signal, onProgress) => { onP
         sources.push(source)
         return source
     }
-    const mode = createBufferMode(graph, loader)
+    const mode = createBufferMode(createChannelGraph(graph, { gain: 1, volumeTransitionTime: 100 }), loader)
     return {
         mode, graph, context, sources, startCalls,
         setTime: (seconds: number) => { now = seconds },
@@ -216,7 +216,8 @@ test('release() stops the sound and forgets it: its gain node gets disconnected,
     assert.equal(disconnected, 1)
     const count = gains.length
     await t.mode.start(sound, 0, () => {})
-    assert.equal(gains.length, count + 1)
+    // its output and its gain
+    assert.equal(gains.length, count + 2)
     await t.restore()
 })
 

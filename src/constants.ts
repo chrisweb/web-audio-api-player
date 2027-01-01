@@ -23,3 +23,9 @@ export const SOUND_STATE_LOADING = 'sound_state_loading'
 export const SOUND_STATE_PLAYING = 'sound_state_playing'
 export const SOUND_STATE_PAUSED = 'sound_state_paused'
 export const SOUND_STATE_SEEKING = 'sound_state_seeking'
+
+// the name of the player's own queue channel
+export const DEFAULT_CHANNEL = 'default'
+
+export const CHANNEL_KIND_QUEUE = 'channel_kind_queue'
+export const CHANNEL_KIND_SOUNDS = 'channel_kind_sounds'

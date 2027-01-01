@@ -1,0 +1,74 @@
+// a player with the real audio mode (two audio elements per channel) on happy-dom: its elements
+// finish loading on their own (canplaythrough a moment after load()), play() and pause() work
+import { createPlayerWithEnvironment } from '../../../src/player.ts'
+import { browserEnvironment } from '../../../src/environment.ts'
+import type { PlayerOptions, SoundView } from '../../../src/types.ts'
+import { installBrowser } from './browser.ts'
+
+// players a failed assertion left open keep the process alive: afterEach(cleanupAudioModePlayers)
+const open = new Set<{ restore(): Promise<void> }>()
+
+export async function cleanupAudioModePlayers(): Promise<void> {
+    for (const player of [...open]) {
+        await player.restore()
+    }
+}
+
+export function createAudioModePlayer(options: PlayerOptions = {}) {
+    const browser = installBrowser()
+    const own = browserEnvironment(browser.globals)
+    const elements: HTMLAudioElement[] = []
+    const environment = {
+        ...own,
+        isAudioAllowed: () => true,
+        // the mock's clock stands still: this one runs (the fades move)
+        createAudioContext: () => {
+            const context = own.createAudioContext()
+            const start = performance.now()
+            Object.defineProperty(context, 'currentTime', { get: () => (performance.now() - start) / 1000 })
+            return context
+        },
+        createAudioElement: () => {
+            const element = own.createAudioElement()
+            let paused = true
+            let currentTime = 0
+            Object.defineProperty(element, 'paused', { get: () => paused })
+            Object.defineProperty(element, 'duration', { get: () => 10 })
+            Object.defineProperty(element, 'currentTime', { get: () => currentTime, set: (value: number) => { currentTime = value } })
+            element.play = () => {
+                paused = false
+                return Promise.resolve()
+            }
+            element.pause = () => { paused = true }
+            element.load = () => {
+                const src = element.src
+                // (the silent WAV of the warm-up loads nothing the tests wait for)
+                if (!src.startsWith('data:')) {
+                    setTimeout(() => {
+                        if (element.src === src) {
+                            element.dispatchEvent(new browser.window.Event('canplaythrough') as unknown as Event)
+                        }
+                    }, 1)
+                }
+            }
+            elements.push(element)
+            return element
+        },
+    }
+    const player = createPlayerWithEnvironment({ persistVolume: false, ...options }, environment)
+    const add = (id: string): SoundView => player.addSoundToQueue({ soundAttributes: { id, source: { url: `${id}.mp3`, codec: 'mp3' } } })
+    const testPlayer = {
+        player,
+        add,
+        elements,
+        restore: async () => {
+            if (!open.delete(testPlayer)) {
+                return
+            }
+            await player.disconnect()
+            await browser.restore()
+        },
+    }
+    open.add(testPlayer)
+    return testPlayer
+}

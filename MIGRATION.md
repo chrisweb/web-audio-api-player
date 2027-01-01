@@ -151,7 +151,7 @@ in version 5 the `visibilityWatch` option had no effect unless you also called `
 - the default volume (80) is applied when no volume is saved (version 5 played at 100% while reporting 80)
 - of several playable sources the first one wins, unless another is `isPreferred` (version 5 took the last one)
 - `resetQueue()` with `stopOnReset: false` keeps the playing sound, as the only sound of the new queue
-- in audio mode `loadSound()` of another sound stops the current one (there is one audio element), with `onStopped`
+- in audio mode a channel has two audio elements: `loadSound()` of another sound while one plays lets it play on, a third sound takes the element of a sound that doesn't play (with `onStopped` if it was playing)
 - a load that is still running gets cancelled when the sound gets stopped or another one plays (ajax and fetch mode)
 - `getAudioContext()` can return a suspended context before the first user interaction
 - `disconnect()` also removes the listeners on the page, calling it twice is fine, afterwards the functions that act reject or throw a `disconnected` error (the getters keep answering)
@@ -175,3 +175,5 @@ version 6 runs in Chrome 71, Edge 79, Firefox 65, Safari 12.1 (iOS 12.2), Samsun
 - loads get cancelled when they aren't needed anymore
 - `isSupported(loadPlayerMode?)`: whether the browser can run the player, before creating it (false during server side rendering too)
 - `playInSilentMode` option: whether the player plays while the switch of an iPhone or iPad is on silent (default: true, like a music app)
+- channels: `addQueueChannel()` adds another queue that plays at the same time as the player's own (ambient loops, voices), `addSoundsChannel()` a channel of sounds that overlap (effects), each channel with its own volume under the master volume, `getChannel()`, `getChannels()`, `removeChannel()`, `stopAll()`
+- crossfade: the `fade` option, `play({ fade })`, `pause({ fade })`, `stop({ fade })`, with equal power curves that turn around from where they are

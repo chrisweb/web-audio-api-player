@@ -24,6 +24,8 @@ export interface AudioGraph {
     setGain(gain: number): Promise<void>
     freeze(): Promise<void>
     unlock(): Promise<void>
+    // resolves once a resume() started the context (or dispose() ran): what waits for audio
+    whenRunning(): Promise<void>
     dispose(): Promise<void>
 }
 
@@ -36,6 +38,15 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
     let gain = options.gain
     // a suspend() that hasn't finished: the state still says running (Firefox)
     let suspending: Promise<void> | null = null
+    let runningWaiters: (() => void)[] = []
+
+    const notifyRunning = (): void => {
+        const waiters = runningWaiters
+        runningWaiters = []
+        for (const waiter of waiters) {
+            waiter()
+        }
+    }
 
     const contextNow = (): AudioContext => {
         if (context === null || context.state === 'closed') {
@@ -62,6 +73,7 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
         // browsers without resume() run their context right away; a running context with a
         // pending suspend() still needs resume(), the browser runs them in order
         if ((audioContext.state === 'running' && suspending === null) || typeof audioContext.resume !== 'function') {
+            notifyRunning()
             return audioContext
         }
         const allowed = environment.isAudioAllowed()
@@ -85,6 +97,7 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
         if ((audioContext.state as AudioContextState) !== 'running') {
             throw notAllowed()
         }
+        notifyRunning()
         return audioContext
     }
 
@@ -124,7 +137,15 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
         unlock: async () => {
             await resume()
         },
+        whenRunning: () => new Promise<void>((resolve) => {
+            if (context !== null && context.state === 'running' && suspending === null) {
+                resolve()
+            } else {
+                runningWaiters.push(resolve)
+            }
+        }),
         dispose: async () => {
+            notifyRunning()
             if (masterGain !== null) {
                 masterGain.disconnect()
                 masterGain = null
@@ -133,6 +154,74 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
                 await context.close()
             }
             context = null
+        },
+    }
+}
+
+// what a channel's player mode gets: its sounds connect to their own output (a gain node for
+// fades), the outputs to the channel's gain node (its volume), that one to the master gain
+export interface ChannelGraph {
+    getContext(): Promise<AudioContext>
+    // see AudioGraph.resume()
+    resume(): Promise<AudioContext>
+    // the sound's output, created on first use
+    getSoundOutput(sound: object): Promise<GainNode>
+    // the sound left the channel
+    releaseSoundOutput(sound: object): void
+    // the channel's volume
+    setGain(gain: number): Promise<void>
+    // disconnects the channel's nodes, the context stays (other channels use it)
+    dispose(): void
+}
+
+export function createChannelGraph(graph: AudioGraph, options: { gain: number, volumeTransitionTime: number }): ChannelGraph {
+
+    let channelGain: GainNode | null = null
+    let gain = options.gain
+    const outputs = new Map<object, GainNode>()
+
+    const getChannelGain = async (): Promise<GainNode> => {
+        const context = await graph.getContext()
+        const masterGain = await graph.getMasterGain()
+        // (another call may have created it while this one awaited)
+        if (channelGain === null) {
+            channelGain = context.createGain()
+            channelGain.gain.value = gain
+            channelGain.connect(masterGain)
+        }
+        return channelGain
+    }
+
+    return {
+        getContext: graph.getContext,
+        resume: graph.resume,
+        getSoundOutput: async (sound) => {
+            const node = await getChannelGain()
+            let output = outputs.get(sound)
+            if (output === undefined) {
+                output = node.context.createGain()
+                output.connect(node)
+                outputs.set(sound, output)
+            }
+            return output
+        },
+        releaseSoundOutput: (sound) => {
+            outputs.get(sound)?.disconnect()
+            outputs.delete(sound)
+        },
+        setGain: async (newGain) => {
+            gain = newGain
+            if (channelGain !== null) {
+                channelGain.gain.setTargetAtTime(newGain, channelGain.context.currentTime, options.volumeTransitionTime / 1000)
+            }
+        },
+        dispose: () => {
+            for (const output of outputs.values()) {
+                output.disconnect()
+            }
+            outputs.clear()
+            channelGain?.disconnect()
+            channelGain = null
         },
     }
 }

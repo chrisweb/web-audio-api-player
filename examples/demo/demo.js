@@ -26,6 +26,7 @@ const DEFAULTS = {
     visibilityWatch: false,
     visibilityHiddenAction: VISIBILITY_HIDDEN_ACTION_PAUSE,
     playInSilentMode: true,
+    fade: 0,
 }
 
 // the names of the constants, for the code shown on the page
@@ -36,6 +37,50 @@ const CONSTANTS = {
     [VISIBILITY_HIDDEN_ACTION_MUTE]: 'VISIBILITY_HIDDEN_ACTION_MUTE',
     [VISIBILITY_HIDDEN_ACTION_PAUSE]: 'VISIBILITY_HIDDEN_ACTION_PAUSE',
 }
+
+// the sounds of the effects pad, made here: a WAV file (16 bit, mono) as an array buffer
+function effectWav(kind) {
+    const rate = 44100
+    const seconds = { blip: 0.15, chord: 0.8, noise: 0.25 }[kind]
+    const decay = { blip: 30, chord: 4, noise: 18 }[kind]
+    const count = Math.round(rate * seconds)
+    const buffer = new ArrayBuffer(44 + count * 2)
+    const view = new DataView(buffer)
+    const text = (offset, value) => {
+        for (let index = 0; index < value.length; index++) {
+            view.setUint8(offset + index, value.charCodeAt(index))
+        }
+    }
+    text(0, 'RIFF')
+    view.setUint32(4, 36 + count * 2, true)
+    text(8, 'WAVEfmt ')
+    view.setUint32(16, 16, true)
+    view.setUint16(20, 1, true)
+    view.setUint16(22, 1, true)
+    view.setUint32(24, rate, true)
+    view.setUint32(28, rate * 2, true)
+    view.setUint16(32, 2, true)
+    view.setUint16(34, 16, true)
+    text(36, 'data')
+    view.setUint32(40, count * 2, true)
+    const tone = (frequency, time) => Math.sin(2 * Math.PI * frequency * time)
+    for (let index = 0; index < count; index++) {
+        const time = index / rate
+        const sample = kind === 'blip'
+            ? tone(880 + 2000 * time, time)
+            : kind === 'chord'
+                ? (tone(261.63, time) + tone(329.63, time) + tone(392, time)) / 3
+                : Math.random() * 2 - 1
+        view.setInt16(44 + index * 2, Math.round(sample * Math.exp(-time * decay) * 0.6 * 32767), true)
+    }
+    return buffer
+}
+
+const EFFECTS = ['blip', 'chord', 'noise']
+const effectSounds = Object.fromEntries(EFFECTS.map((kind) => [kind, effectWav(kind)]))
+// the effects channel of the player, and whether the pad got used (then its code shows)
+let effects = null
+let effectsUsed = false
 
 const songOf = (id) => playlist.find((song) => song.id === id) ?? playlist[0]
 
@@ -56,6 +101,7 @@ function readOptions() {
         visibilityWatch: hidden !== '',
         visibilityHiddenAction: hidden === 'mute' ? VISIBILITY_HIDDEN_ACTION_MUTE : VISIBILITY_HIDDEN_ACTION_PAUSE,
         playInSilentMode: elements.playInSilentMode.checked,
+        fade: Number(elements.fade.value),
     }
 
 }
@@ -208,6 +254,10 @@ function buildPlayer() {
         onVolumeChange: (volume, isMuted) => { showVolume(volume, isMuted) },
     })
     player.addSoundsToQueue(playlist.map((song) => ({ soundAttributes: soundAttributes(song) })))
+    effects = player.addSoundsChannel({ name: 'effects', volume: Number(settings.elements.effectsVolume.value) })
+    for (const kind of EFFECTS) {
+        effects.addSound({ id: kind, arrayBuffer: effectSounds[kind] })
+    }
     if (wasMuted) {
         player.mute().catch(showError)
     }
@@ -305,6 +355,22 @@ function showVolume(volume, isMuted) {
 
 // the code for the settings, options that have their default value are left out
 
+// the code of the effects pad: a sounds channel
+function effectsCode() {
+
+    const volume = Number(settings.elements.effectsVolume.value)
+    return [
+        '',
+        '// effects over the music: a sounds channel, its sounds overlap',
+        `const effects = player.addSoundsChannel({ name: 'effects'${volume === 100 ? '' : `, volume: ${volume}`} })`,
+        'effects.addSound({ id: \'chord\', source: { url: \'/sounds/chord.wav\', codec: \'wav\' } })',
+        'document.querySelector(\'#chord\').addEventListener(\'click\', () => {',
+        '    effects.play(\'chord\')',
+        '})',
+    ]
+
+}
+
 function writeCode() {
 
     const options = readOptions()
@@ -357,6 +423,7 @@ function writeCode() {
         'playButton.addEventListener(\'click\', () => {',
         '    player.play().catch(console.error)',
         '})',
+        ...(effectsUsed ? effectsCode() : []),
     ].join('\n')
 
 }
@@ -392,6 +459,7 @@ function applySettings() {
         builtWith = options
         buildPlayer()
     } else {
+        player.setFade(options.fade)
         player.setLoopQueue(options.loopQueue)
         player.setVisibilityWatch(options.visibilityWatch)
         player.setVisibilityHiddenAction(options.visibilityHiddenAction)
@@ -406,7 +474,12 @@ function applySettings() {
 // a slider sends input at every step: its value shows right away, the player gets rebuilt
 // once it is set (change), else every step of a drag would start a new player
 settings.addEventListener('input', (event) => {
-    if (event.target.type === 'range') {
+    if (event.target.name === 'effectsVolume') {
+        showRangeValues()
+        effects.setVolume(Number(event.target.value)).catch(showError)
+        effectsUsed = true
+        writeCode()
+    } else if (event.target.type === 'range') {
         showRangeValues()
         writeCode()
     } else {
@@ -414,11 +487,20 @@ settings.addEventListener('input', (event) => {
     }
 })
 settings.addEventListener('change', (event) => {
-    if (event.target.type === 'range') {
+    if (event.target.type === 'range' && event.target.name !== 'effectsVolume') {
         applySettings()
     }
 })
 settings.addEventListener('submit', (event) => { event.preventDefault() })
+settings.querySelectorAll('button[data-effect]').forEach((button) => {
+    button.addEventListener('click', () => {
+        effects.play(button.dataset.effect)
+        if (!effectsUsed) {
+            effectsUsed = true
+            writeCode()
+        }
+    })
+})
 systemTheme.addEventListener('change', applyTheme)
 
 // the controls

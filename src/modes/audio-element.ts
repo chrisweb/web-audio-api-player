@@ -1,6 +1,7 @@
 import { PlayerError } from '../errors.ts'
+import { silentWavUrl } from '../silent-mode.ts'
 import { abortReason, throwIfAborted } from './abort.ts'
-import type { AudioGraph } from '../audio-graph.ts'
+import type { ChannelGraph } from '../audio-graph.ts'
 import type { Environment } from '../environment.ts'
 import type { SoundRecord } from '../sound.ts'
 import type { CrossOrigin } from '../types.ts'
@@ -11,97 +12,167 @@ export interface AudioElementModeOptions {
     crossOrigin: CrossOrigin
 }
 
+// two elements: a crossfade plays one sound in each
+const SLOTS = 2
+
 // DOMException is not an Error subclass in older browsers, compare names
 function hasName(error: unknown, name: string): boolean {
     return typeof error === 'object' && error !== null && (error as { name?: unknown }).name === name
 }
 
-// PLAYER_MODE_AUDIO: streams through an audio element. One element and one
-// MediaElementAudioSourceNode serve every sound: on iOS the element has to be
-// created and unlocked during a user interaction, then it gets reused
-export function createAudioElementMode(graph: AudioGraph, environment: Pick<Environment, 'createAudioElement' | 'document'>, options: AudioElementModeOptions): PlaybackMode {
+// an audio element with its MediaElementAudioSourceNode, and the sound it holds
+interface Slot {
+    element: HTMLAudioElement | null
+    sourceNode: MediaElementAudioSourceNode | null
+    // the sound that loads or loaded in it
+    holder: SoundRecord | null
+    // the holder once it loaded
+    loadedSound: SoundRecord | null
+    playingSound: SoundRecord | null
+    connectedGain: GainNode | null
+    // changes with every start, pause and stop: a start that awaited while another call
+    // happened doesn't count as playing
+    generation: number
+    // the element keeps loading after canplaythrough: the progress of the loaded sound gets
+    // reported until its whole file is there, another sound loads or it gets released
+    stopProgressWatch: (() => void) | null
+    // loads and starts: the slot that was used longest ago goes first
+    lastUsed: number
+    // played (and paused) once in a user interaction: iOS keeps the source node of an element
+    // that never started during one silent
+    warmed: boolean
+}
 
-    let element: HTMLAudioElement | null = null
-    let sourceNode: MediaElementAudioSourceNode | null = null
-    // the sound whose source the element holds, and the one that plays
-    let loadedSound: SoundRecord | null = null
-    let playingSound: SoundRecord | null = null
+// PLAYER_MODE_AUDIO: streams through audio elements, each wrapped in a MediaElementAudioSourceNode.
+// On iOS an element has to be unlocked during a user interaction, then it gets reused: the mode
+// keeps two (a crossfade plays both), both get warmed in the same user interaction
+export function createAudioElementMode(graph: ChannelGraph, environment: Pick<Environment, 'createAudioElement' | 'document'>, options: AudioElementModeOptions): PlaybackMode {
+
+    const slots: Slot[] = Array.from({ length: SLOTS }, () => ({ element: null, sourceNode: null, holder: null, loadedSound: null, playingSound: null, connectedGain: null, generation: 0, stopProgressWatch: null, lastUsed: 0, warmed: false }))
     const gains = new Map<SoundRecord, GainNode>()
-    let connectedGain: GainNode | null = null
-    // changes with every start, pause and stop: a start that awaited while
-    // another call happened doesn't count as playing
-    let generation = 0
-    // the element keeps loading after canplaythrough: the progress of the last loaded sound
-    // gets reported until its whole file is there, another sound loads or it gets released
-    let progressWatch: { sound: SoundRecord, stop: () => void } | null = null
+    let uses = 0
+    // the slot evicts() chose for a sound: its load takes it
+    let reserved: { sound: SoundRecord, slot: Slot } | null = null
 
-    const getElement = (): HTMLAudioElement => {
-        if (element === null) {
-            element = environment.createAudioElement()
+    const elementOf = (slot: Slot): HTMLAudioElement => {
+        if (slot.element === null) {
+            const element = environment.createAudioElement()
             element.controls = false
             element.autoplay = false
             element.preload = 'auto'
             // has to be set before the source, else Chrome passes silence to the audio graph (CORS)
             element.crossOrigin = options.crossOrigin
-            element.id = 'web-audio-api-player'
+            if (slot === slots[0]) {
+                element.id = 'web-audio-api-player'
+            }
             if (options.addAudioElementsToDom) {
                 environment.document.body.appendChild(element)
             }
+            slot.element = element
         }
-        return element
+        return slot.element
     }
 
-    // only the connection to this sound, the source node is shared
-    const disconnectSource = (): void => {
-        if (sourceNode !== null && connectedGain !== null) {
-            sourceNode.disconnect(connectedGain)
-            connectedGain = null
+    const slotOf = (sound: SoundRecord): Slot | undefined => slots.find((slot) => slot.holder === sound)
+
+    // the slot a sound that has none gets: a free one, else the one of a sound the channel
+    // doesn't keep, of those first the one of a sound that doesn't play, else the one that
+    // started longest ago (when the channel keeps both: the same without keep)
+    const slotFor = (keep: readonly SoundRecord[]): Slot => {
+        const byAge = [...slots].sort((a, b) => a.lastUsed - b.lastUsed)
+        const free = byAge.find((slot) => slot.holder === null)
+        if (free !== undefined) {
+            return free
         }
+        const candidates = byAge.filter((slot) => !keep.includes(slot.holder as SoundRecord))
+        const choices = candidates.length > 0 ? candidates : byAge
+        return choices.find((slot) => slot.playingSound === null) ?? choices[0] as Slot
+    }
+
+    // only the connection to this sound, the source node belongs to the slot
+    const disconnectSource = (slot: Slot): void => {
+        if (slot.sourceNode !== null && slot.connectedGain !== null) {
+            slot.sourceNode.disconnect(slot.connectedGain)
+            slot.connectedGain = null
+        }
+    }
+
+    const stopProgressWatch = (slot: Slot): void => {
+        slot.stopProgressWatch?.()
+        slot.stopProgressWatch = null
     }
 
     const getPosition = (sound: SoundRecord): number => {
-        return element !== null && loadedSound === sound ? element.currentTime : sound.position
+        const slot = slotOf(sound)
+        return slot?.element != null && slot.loadedSound === sound ? slot.element.currentTime : sound.position
     }
 
     const halt = (sound: SoundRecord): void => {
-        generation += 1
-        if (element !== null && loadedSound === sound) {
-            element.pause()
+        const slot = slotOf(sound)
+        if (slot !== undefined) {
+            slot.generation += 1
+            if (slot.loadedSound === sound) {
+                slot.element?.pause()
+            }
+            if (slot.playingSound === sound) {
+                slot.playingSound = null
+            }
         }
-        if (playingSound === sound) {
-            playingSound = null
-        }
-    }
-
-    const stopProgressWatch = (): void => {
-        progressWatch?.stop()
-        progressWatch = null
     }
 
     const stop = (sound: SoundRecord): void => {
         halt(sound)
-        if (connectedGain !== null && connectedGain === gains.get(sound)) {
-            disconnectSource()
+        const slot = slotOf(sound)
+        if (slot !== undefined && slot.connectedGain !== null && slot.connectedGain === gains.get(sound)) {
+            disconnectSource(slot)
         }
     }
 
+    // the slot lets its sound go
+    const empty = (slot: Slot): void => {
+        stopProgressWatch(slot)
+        if (slot.holder !== null) {
+            slot.holder.audioElement = null
+        }
+        slot.holder = null
+        slot.loadedSound = null
+    }
+
     return {
-        preloads: false,
-        isLoaded: (sound) => loadedSound === sound,
+        evicts: (sound, keep) => {
+            if (slotOf(sound) !== undefined) {
+                return null
+            }
+            const slot = slotFor(keep)
+            reserved = { sound, slot }
+            return slot.holder
+        },
+        isLoaded: (sound) => slotOf(sound)?.loadedSound === sound,
         load: (sound, signal, onProgress) => new Promise<void>((resolve, reject) => {
             throwIfAborted(signal)
             const url = sound.url
             if (url === null) {
                 throw new PlayerError('no_supported_source', `sound "${String(sound.id)}" has no url`, { soundId: sound.id })
             }
-            const audioElement = getElement()
+            let slot = slotOf(sound)
+            if (slot === undefined) {
+                slot = reserved?.sound === sound ? reserved.slot : slotFor([])
+                // (the player stopped the sound it held)
+                empty(slot)
+                slot.holder = sound
+            }
+            reserved = null
+            const loading = slot
+            uses += 1
+            loading.lastUsed = uses
+            const audioElement = elementOf(loading)
             sound.audioElement = audioElement
-            loadedSound = null
-            stopProgressWatch()
+            loading.loadedSound = null
+            stopProgressWatch(loading)
             const removeProgressListener = (): void => {
                 audioElement.removeEventListener('progress', onProgressEvent)
             }
-            progressWatch = { sound, stop: removeProgressListener }
+            loading.stopProgressWatch = removeProgressListener
             const cleanup = (): void => {
                 audioElement.removeEventListener('canplaythrough', onReady)
                 audioElement.removeEventListener('error', onError)
@@ -109,7 +180,7 @@ export function createAudioElementMode(graph: AudioGraph, environment: Pick<Envi
             }
             function onReady(): void {
                 cleanup()
-                loadedSound = sound
+                loading.loadedSound = sound
                 if (!sound.durationSetManually && Number.isFinite(audioElement.duration)) {
                     sound.duration = audioElement.duration
                 }
@@ -117,12 +188,12 @@ export function createAudioElementMode(graph: AudioGraph, environment: Pick<Envi
             }
             function onError(): void {
                 cleanup()
-                stopProgressWatch()
+                stopProgressWatch(loading)
                 reject(new PlayerError('load_failed', `loading ${url} failed`, { soundId: sound.id, cause: audioElement.error }))
             }
             function onAbort(): void {
                 cleanup()
-                stopProgressWatch()
+                stopProgressWatch(loading)
                 reject(abortReason(signal))
             }
             function onProgressEvent(): void {
@@ -134,7 +205,7 @@ export function createAudioElementMode(graph: AudioGraph, environment: Pick<Envi
                     sound.loadingProgress = percent
                     onProgress(percent, duration, loaded)
                     if (percent >= 100) {
-                        stopProgressWatch()
+                        stopProgressWatch(loading)
                     }
                 }
             }
@@ -146,43 +217,47 @@ export function createAudioElementMode(graph: AudioGraph, environment: Pick<Envi
             audioElement.load()
         }),
         start: async (sound, position, onEnded) => {
-            generation += 1
-            const startGeneration = generation
+            // (the player loads a sound before it starts it)
+            const slot = slotOf(sound) as Slot
+            slot.generation += 1
+            const startGeneration = slot.generation
+            uses += 1
+            slot.lastUsed = uses
             const context = await graph.getContext()
-            const masterGain = await graph.getMasterGain()
-            const audioElement = getElement()
-            if (sourceNode === null) {
-                sourceNode = context.createMediaElementSource(audioElement)
+            const output = await graph.getSoundOutput(sound)
+            const audioElement = elementOf(slot)
+            if (slot.sourceNode === null) {
+                slot.sourceNode = context.createMediaElementSource(audioElement)
             }
-            if (generation !== startGeneration) {
+            if (slot.generation !== startGeneration) {
                 return false
             }
             let gain = gains.get(sound)
             if (gain === undefined) {
                 gain = context.createGain()
                 gain.gain.value = sound.gain
-                gain.connect(masterGain)
+                gain.connect(output)
                 gains.set(sound, gain)
             }
-            if (connectedGain !== gain) {
-                disconnectSource()
-                sourceNode.connect(gain)
-                connectedGain = gain
+            if (slot.connectedGain !== gain) {
+                disconnectSource(slot)
+                slot.sourceNode.connect(gain)
+                slot.connectedGain = gain
             }
             audioElement.loop = sound.loop
             audioElement.onended = () => {
-                if (playingSound === sound) {
-                    playingSound = null
+                if (slot.playingSound === sound) {
+                    slot.playingSound = null
                     onEnded()
                 }
             }
             audioElement.currentTime = position
-            playingSound = sound
+            slot.playingSound = sound
             try {
                 await audioElement.play()
             } catch (error) {
-                if (playingSound === sound) {
-                    playingSound = null
+                if (slot.playingSound === sound) {
+                    slot.playingSound = null
                 }
                 // a pause, a stop or another load interrupted play()
                 if (hasName(error, 'AbortError')) {
@@ -194,7 +269,7 @@ export function createAudioElementMode(graph: AudioGraph, environment: Pick<Envi
                 throw new PlayerError('load_failed', `sound "${String(sound.id)}" could not be played`, { soundId: sound.id, cause: error })
             }
             // Firefox can resolve play() although a pause() came in while it was pending
-            return generation === startGeneration
+            return slot.generation === startGeneration
         },
         pause: (sound) => {
             const position = getPosition(sound)
@@ -202,8 +277,9 @@ export function createAudioElementMode(graph: AudioGraph, environment: Pick<Envi
             return position
         },
         seek: async (sound, position) => {
-            if (element !== null && loadedSound === sound) {
-                element.currentTime = position
+            const slot = slotOf(sound)
+            if (slot?.element != null && slot.loadedSound === sound) {
+                slot.element.currentTime = position
             }
         },
         stop,
@@ -211,43 +287,65 @@ export function createAudioElementMode(graph: AudioGraph, environment: Pick<Envi
             stop(sound)
             gains.get(sound)?.disconnect()
             gains.delete(sound)
-            if (progressWatch?.sound === sound) {
-                stopProgressWatch()
-            }
-            if (loadedSound === sound) {
-                loadedSound = null
+            graph.releaseSoundOutput(sound)
+            const slot = slotOf(sound)
+            if (slot !== undefined) {
+                empty(slot)
             }
         },
         getPosition,
         applySettings: (sound) => {
-            if (element !== null && loadedSound === sound) {
-                element.loop = sound.loop
+            const slot = slotOf(sound)
+            if (slot?.element != null && slot.loadedSound === sound) {
+                slot.element.loop = sound.loop
             }
             const gain = gains.get(sound)
             if (gain !== undefined) {
                 gain.gain.value = sound.gain
             }
         },
+        // synchronous: called during the user interaction
         unlock: () => {
-            getElement()
+            for (const slot of slots) {
+                const element = elementOf(slot)
+                if (!slot.warmed) {
+                    slot.warmed = true
+                    // an element without a sound plays a moment of silence
+                    if (slot.holder === null) {
+                        element.src = silentWavUrl()
+                    }
+                    // outside a user interaction the browser refuses it: the next unlock tries again
+                    // (the AbortError of the pause() right after means it started)
+                    element.play().catch((error: unknown) => {
+                        if (hasName(error, 'NotAllowedError')) {
+                            slot.warmed = false
+                        }
+                    })
+                    if (slot.playingSound === null) {
+                        element.pause()
+                    }
+                }
+            }
         },
         dispose: () => {
-            generation += 1
-            stopProgressWatch()
-            if (element !== null) {
-                element.pause()
-                element.remove()
+            for (const slot of slots) {
+                slot.generation += 1
+                stopProgressWatch(slot)
+                slot.element?.pause()
+                slot.element?.remove()
+                slot.sourceNode?.disconnect()
+                slot.element = null
+                slot.sourceNode = null
+                slot.holder = null
+                slot.loadedSound = null
+                slot.playingSound = null
+                slot.connectedGain = null
             }
-            sourceNode?.disconnect()
-            for (const gain of gains.values()) {
+            for (const [sound, gain] of gains) {
                 gain.disconnect()
+                graph.releaseSoundOutput(sound)
             }
             gains.clear()
-            element = null
-            sourceNode = null
-            loadedSound = null
-            playingSound = null
-            connectedGain = null
         },
     }
 }
