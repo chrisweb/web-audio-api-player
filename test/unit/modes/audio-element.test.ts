@@ -471,3 +471,49 @@ test('a start() that dispose() interrupts creates no new element', async () => {
     assert.equal(t.elements.length, before)
     await t.restore()
 })
+
+test('whenAudible() resolves once the element\'s currentTime moves (Firefox: its first samples come after play() resolved), after a seek too', async () => {
+    const t = await setup()
+    const sound = await loaded(t, 'a')
+    await t.mode.start(sound, 2, () => {})
+    let audible = false
+    const waiting = t.mode.whenAudible?.(sound).then(() => { audible = true })
+    await new Promise((resolve) => { setTimeout(resolve, 30) })
+    assert.equal(audible, false)
+    t.element.currentTime = 2.01
+    await waiting
+    assert.equal(audible, true)
+    await t.mode.seek(sound, 5)
+    audible = false
+    const afterSeek = t.mode.whenAudible?.(sound).then(() => { audible = true })
+    await new Promise((resolve) => { setTimeout(resolve, 30) })
+    assert.equal(audible, false)
+    t.element.currentTime = 5.02
+    await afterSeek
+    assert.equal(audible, true)
+    await t.restore()
+})
+
+test('whenAudible() gives up after a moment when currentTime never moves, and resolves at once for a sound that doesn\'t play (paused, another one took its element)', async () => {
+    const t = await setup()
+    const sound = await loaded(t, 'a')
+    await t.mode.start(sound, 0, () => {})
+    const started = Date.now()
+    await t.mode.whenAudible?.(sound)
+    const waited = Date.now() - started
+    assert.ok(waited >= 250 && waited < 1500, `waited ${waited} ms`)
+    t.mode.pause(sound)
+    const before = Date.now()
+    await t.mode.whenAudible?.(sound)
+    assert.ok(Date.now() - before < 50)
+    // a sound without an element
+    await t.mode.whenAudible?.(t.sound('never-loaded'))
+    // the sound stops while the mode waits
+    await t.mode.start(sound, 0, () => {})
+    const stopping = t.mode.whenAudible?.(sound)
+    t.mode.stop(sound)
+    const stoppedAt = Date.now()
+    await stopping
+    assert.ok(Date.now() - stoppedAt < 50)
+    await t.restore()
+})

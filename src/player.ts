@@ -46,6 +46,7 @@ interface ResolvedOptions {
     playNextOnEnded: boolean
     stopOnReset: boolean
     fade: number
+    declickTime: number
     visibilityWatch: boolean
     visibilityHiddenAction: VisibilityHiddenAction
     unlockAudioOnFirstUserInteraction: boolean
@@ -65,6 +66,7 @@ const DEFAULT_OPTIONS: ResolvedOptions = {
     playNextOnEnded: true,
     stopOnReset: true,
     fade: 0,
+    declickTime: 25,
     visibilityWatch: false,
     visibilityHiddenAction: VISIBILITY_HIDDEN_ACTION_PAUSE,
     unlockAudioOnFirstUserInteraction: false,
@@ -140,6 +142,7 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
     const options = playerOptionsOf(userOptions)
     assertVolume(options.volume)
     assertFade(options.fade)
+    assertFade(options.declickTime, 'declickTime')
     const reason = unsupported(environment, options.loadPlayerMode, userOptions.audioContext !== undefined)
     if (reason !== null) {
         throw new PlayerError('not_supported', reason)
@@ -227,6 +230,7 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
             playNextOnEnded: channelOptions.playNextOnEnded ?? true,
             stopOnReset: channelOptions.stopOnReset ?? true,
             fade: channelOptions.fade ?? 0,
+            declickTime: channelOptions.declickTime ?? options.declickTime,
             volumeTransitionTime: options.volumeTransitionTime,
             onVolumeChange: channelOptions.onVolumeChange,
             onCurrentSoundChange: channelOptions.onCurrentSoundChange,
@@ -268,6 +272,9 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         checkChannelOptions(channelOptions)
         if (channelOptions.fade !== undefined) {
             assertFade(channelOptions.fade)
+        }
+        if (channelOptions.declickTime !== undefined) {
+            assertFade(channelOptions.declickTime, 'declickTime')
         }
         const reasonForChannel = unsupported(environment, channelOptions.loadPlayerMode ?? PLAYER_MODE_AUDIO, true)
         if (reasonForChannel !== null) {

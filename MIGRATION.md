@@ -160,6 +160,7 @@ in version 5 the `visibilityWatch` option had no effect unless you also called `
 - the prefixed Page Visibility API (`msHidden`, `webkitHidden`) is gone, the browsers that needed it are below 0.05% of the usage
 - with your own `audioContext` the player never suspends it (version 5 suspended it when a sound got stopped or the queue ended, which also stopped the other sounds of your app on it)
 - on iPhones and iPads with the switch on silent, ajax mode plays with sound (version 5 played without sound), set the new `playInSilentMode` option to false for the version 5 behaviour
+- `pause()`, `stop()`, a seek while a sound plays and a switch to another sound without a crossfade take a short fade against the click of a cut in the wave (the new `declickTime` option, experimental): the state changes, the callbacks fire and the promise resolves about 85 ms after the call (version 5 cut at once, and clicked); `declickTime: 0` for the version 5 behaviour
 
 ## browsers
 
@@ -177,3 +178,4 @@ version 6 runs in Chrome 71, Edge 79, Firefox 65, Safari 12.1 (iOS 12.2), Samsun
 - `playInSilentMode` option: whether the player plays while the switch of an iPhone or iPad is on silent (default: true, like a music app)
 - channels: `addQueueChannel()` adds another queue that plays at the same time as the player's own (ambient loops, voices), `addSoundsChannel()` a channel of sounds that overlap (effects), each channel with its own volume under the master volume, `getChannel()`, `getChannels()`, `removeChannel()`, `stopAll()`
 - crossfade: the `fade` option, `play({ fade })`, `pause({ fade })`, `stop({ fade })`, with equal power curves that turn around from where they are
+- `declickTime` option (experimental, default 25 ms): no click on pause, resume, seek and a switch to the next song

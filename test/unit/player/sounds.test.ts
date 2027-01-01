@@ -5,6 +5,7 @@ import type { WatchedSource } from '../helpers/player.ts'
 import { CHANNEL_KIND_SOUNDS, PLAYER_MODE_FETCH } from '../../../src/constants.ts'
 import type { PlayerError } from '../../../src/errors.ts'
 import type { Environment } from '../../../src/environment.ts'
+import { FADE_LEAD } from '../../../src/fade.ts'
 
 afterEach(cleanupPlayers)
 
@@ -90,7 +91,7 @@ test('the play gain, the sound gain and the fades of a play', async () => {
     // stop({ fade }): it plays until the fade ended
     fadedIn.stop({ fade: 40 })
     assert.equal(fadedIn.ended, false)
-    await sleep(80)
+    await sleep(40 + 2 * FADE_LEAD * 1000 + 40)
     assert.equal(fadedIn.ended, true)
     assert.equal(fadeSource.stops, 1)
     assert.throws(() => effects.play(hum, { gain: -1 }), { name: 'PlayerError', code: 'invalid_argument' })
@@ -322,13 +323,13 @@ test('stopSound({ fade }) and stop({ fade }) fade the plays out before they stop
     await settle()
     effects.stopSound(hum, { fade: 30 })
     assert.equal(first.ended, false)
-    await sleep(60)
+    await sleep(30 + 2 * FADE_LEAD * 1000 + 30)
     assert.equal(first.ended, true)
     const second_ = effects.play(hum)
     await settle()
     effects.stop({ fade: 30 })
     assert.equal(second_.ended, false)
-    await sleep(60)
+    await sleep(30 + 2 * FADE_LEAD * 1000 + 30)
     assert.equal(second_.ended, true)
     const once = effects.playOnce({ id: 'boom', audioBuffer: await second(t) })
     await settle()

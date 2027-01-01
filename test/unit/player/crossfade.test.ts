@@ -11,6 +11,7 @@ import type { PlayerError } from '../../../src/errors.ts'
 import { createPlayerWithEnvironment } from '../../../src/player.ts'
 import { browserEnvironment } from '../../../src/environment.ts'
 import { installBrowser } from '../helpers/browser.ts'
+import { FADE_LEAD } from '../../../src/fade.ts'
 
 afterEach(cleanupPlayers)
 
@@ -32,7 +33,8 @@ const curves = (automation: Automation) => {
     return fades
 }
 // the gains set at once
-const sets = (automation: Automation) => automation.filter((call, index) => call[0] === 'setValueAtTime' && !isRamp(automation[index + 1])).map((call) => round(call[1]))
+// (not the two sets of a fade: the gain now, held until its ramp starts)
+const sets = (automation: Automation) => automation.filter((call, index) => call[0] === 'setValueAtTime' && !isRamp(automation[index + 1]) && automation[index + 1]?.[0] !== 'setValueAtTime').map((call) => round(call[1]))
 // the gain a sound's output ends at: full when nothing got scheduled
 const finalGain = (automation: Automation): number => {
     const last = automation.filter((call) => call[0] !== 'cancelScheduledValues').pop()
@@ -327,7 +329,8 @@ test('pause({ fade }) during a crossfade fades the sound that leaves out too, th
     const pausing = t.player.pause({ fade: 40 })
     assert.equal(a.state, PLAYING)
     await pausing
-    await sleep(80)
+    // (a fade starts a lead late and ends a lead before it resolves)
+    await sleep(40 + 2 * FADE_LEAD * 1000 + 40)
     assert.equal(a.state, STOPPED)
     assert.deepEqual(curves(await t.automationOf('a')).pop(), [1, 0])
     t.control.finishLoad('b')
@@ -349,7 +352,7 @@ test('stop({ fade }) while the sound of a crossfade still loads fades the sound 
     assert.equal(a.state, PLAYING)
     assert.deepEqual(curves(await t.automationOf('a')).pop(), [1, 0])
     await stopping
-    await sleep(100)
+    await sleep(60 + 2 * FADE_LEAD * 1000 + 40)
     assert.deepEqual([a.state, b.state], [STOPPED, STOPPED])
     t.control.finishLoad('b')
     await playing

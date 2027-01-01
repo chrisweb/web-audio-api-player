@@ -33,7 +33,10 @@ export function createAudioModePlayer(options: PlayerOptions = {}) {
         createAudioElement: () => {
             const element = own.createAudioElement()
             let paused = true
-            let currentTime = 0
+            // the time moves while the element plays, like in a browser (whenAudible() waits for it)
+            let position = 0
+            let playingSince = 0
+            const currentTime = () => paused ? position : position + (performance.now() - playingSince) / 1000
             Object.defineProperty(element, 'paused', { get: () => paused })
             const srcProperty = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Object.getPrototypeOf(element)), 'src') ?? Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'src')
             Object.defineProperty(element, 'src', {
@@ -44,12 +47,24 @@ export function createAudioModePlayer(options: PlayerOptions = {}) {
                 },
             })
             Object.defineProperty(element, 'duration', { get: () => 10 })
-            Object.defineProperty(element, 'currentTime', { get: () => currentTime, set: (value: number) => { currentTime = value } })
+            Object.defineProperty(element, 'currentTime', {
+                get: currentTime,
+                set: (value: number) => {
+                    position = value
+                    playingSince = performance.now()
+                },
+            })
             element.play = () => {
-                paused = false
+                if (paused) {
+                    paused = false
+                    playingSince = performance.now()
+                }
                 return Promise.resolve()
             }
-            element.pause = () => { paused = true }
+            element.pause = () => {
+                position = currentTime()
+                paused = true
+            }
             element.load = () => {
                 const src = element.src
                 // (the silent WAV of the warm-up loads nothing the tests wait for)
@@ -65,7 +80,8 @@ export function createAudioModePlayer(options: PlayerOptions = {}) {
             return element
         },
     }
-    const player = createPlayerWithEnvironment({ persistVolume: false, ...options }, environment)
+    // (without the declick unless a test asks for it)
+    const player = createPlayerWithEnvironment({ persistVolume: false, declickTime: 0, ...options }, environment)
     const add = (id: string): SoundView => player.addSoundToQueue({ soundAttributes: { id, source: { url: `${id}.mp3`, codec: 'mp3' } } })
     const testPlayer = {
         player,

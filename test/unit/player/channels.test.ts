@@ -319,3 +319,16 @@ test('a queue channel asks its mode for the second audio element only once it ca
     assert.deepEqual(later.control.unlockedBoth, [false, true])
     await later.restore()
 })
+
+test('play({ fade }) that resumes the current sound or starts one while nothing plays doesn\'t ask for the second audio element, a crossfade to another sound does', async () => {
+    const t = createTestPlayer()
+    t.add('a')
+    t.add('b')
+    await t.player.play({ whichSound: 'b', fade: 300 })
+    await t.player.pause()
+    await t.player.play({ fade: 300 })
+    assert.deepEqual(t.control.unlockedBoth, [false, false])
+    await t.player.play({ whichSound: 'a', fade: 300 })
+    assert.deepEqual(t.control.unlockedBoth, [false, false, true])
+    await t.restore()
+})

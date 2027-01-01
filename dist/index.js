@@ -515,15 +515,20 @@ function createSilentElement(environment) {
 }
 
 // a fade option: milliseconds from 0
-function assertFade(fade) {
+function assertFade(fade, what = 'a fade') {
     if (!Number.isFinite(fade) || fade < 0) {
-        throw new PlayerError('invalid_argument', `a fade is a number of milliseconds from 0, got ${String(fade)}`);
+        throw new PlayerError('invalid_argument', `${what} is a number of milliseconds from 0, got ${String(fade)}`);
     }
     return fade;
 }
 // points of a fade per second: linear ramps between them (Firefox refuses new events while a
 // setValueCurveAtTime curve runs, whatever gets cancelled, so a curve could never turn around)
 const POINTS_PER_SECOND = 50;
+// seconds: a fade starts this long after the context's time and counts as done this long after
+// its end. The browser renders audio ahead in blocks (about 11 ms in Chromium and Firefox): a
+// ramp from the context's time can start in the past (a jump at its start, a click), and what
+// stops the sound right at the ramp's end can come a block before it
+const FADE_LEAD = 0.03;
 // the gains of an equal-power fade between two gains (0 to 1): the gain is sin(angle), the
 // angle moves evenly; a fade in follows sin, a fade out cos, together they keep the loudness
 function equalPowerCurve(from, to, points) {
@@ -569,10 +574,14 @@ function createFade(param, now, environment) {
                 gain = target;
                 return Promise.resolve(true);
             }
+            // the gain holds from now until the ramp starts (cancelScheduledValues(time) also
+            // removed what got set for this very time, a running ramp stops where it is)
+            const start = time + FADE_LEAD;
             param.setValueAtTime(current, time);
+            param.setValueAtTime(current, start);
             const curve = equalPowerCurve(current, target, Math.max(2, Math.ceil(seconds * POINTS_PER_SECOND)));
             for (let index = 1; index < curve.length; index++) {
-                param.linearRampToValueAtTime(curve[index], time + seconds * index / (curve.length - 1));
+                param.linearRampToValueAtTime(curve[index], start + seconds * index / (curve.length - 1));
             }
             return new Promise((resolve) => {
                 // (a newer to() or cancel() clears it)
@@ -580,8 +589,8 @@ function createFade(param, now, environment) {
                     ramp = null;
                     gain = target;
                     resolve(true);
-                }, seconds * 1000);
-                ramp = { from, to, start: time, end: time + seconds, timer, resolve };
+                }, (seconds + 2 * FADE_LEAD) * 1000);
+                ramp = { from, to, start, end: start + seconds, timer, resolve };
             });
         },
         value,
@@ -837,8 +846,16 @@ function createQueueChannel(context, settings, createMode) {
     // the fade of every sound output that has one
     const fades = new Map();
     // the sounds a crossfade switched away from: they play on until the new sound starts, then
-    // fade out (in duration ms) and get halted
+    // fade out (in duration ms) and get halted; done: once the fade out ended
     const leaving = new Map();
+    // a cut in the wave clicks: pauses, stops, starts, seeks and switches without a fade take
+    // this short fade
+    const declick = settings.declickTime;
+    // the operation of the play() that is on its way to start a sound (0: none)
+    let starting = 0;
+    // a stop() without a fade of its own: its declick can't be called back, a play() meanwhile
+    // plays the sound again once it stopped (replayed: the context stays running for it)
+    let stopping = null;
     // the channel can need a second audio element (audio mode): a fade, or a sound loaded while
     // another one is the current one; the unlock warms it only then
     let secondElement = settings.fade > 0;
@@ -932,13 +949,37 @@ function createQueueChannel(context, settings, createMode) {
     };
     // a sound that leaves fades out and gets halted, unless it became the current one again
     const fadeOut = (record, duration) => {
-        leaving.get(record).started = true;
+        const entry = leaving.get(record);
+        entry.started = true;
         // (it may be the current one again by the time its output exists)
-        fadeOf(record).then((fade) => leaving.has(record) && fade.to(0, duration)).then(async (reached) => {
+        entry.done = fadeOf(record).then((fade) => leaving.has(record) && fade.to(0, duration)).then(async (reached) => {
             if (reached && leaving.has(record)) {
                 haltRecord(record);
-                // the last sound that played (a stop() faded it out while the new one loaded)
-                await context.freezeWhenIdle();
+                // the last sound that played (a stop() faded it out while the new one loaded),
+                // unless a play() is on its way to start the next one
+                if (starting !== operation) {
+                    await context.freezeWhenIdle();
+                }
+            }
+        }).catch(reportError);
+        return entry.done;
+    };
+    const isSounding = (record) => record.state === SOUND_STATE_PLAYING || record.state === SOUND_STATE_SEEKING;
+    // a sound that (re)started at gain 0 fades in once its audio reaches the graph, unless a
+    // newer action (a pause, a stop, another play) or a seek took over meanwhile; leave: the
+    // sounds a crossfade replaces fade out from then on too (a newer action takes care of them)
+    const fadeInWhenAudible = (record, duration, generation, leave) => {
+        var _a;
+        Promise.resolve((_a = mode.whenAudible) === null || _a === void 0 ? void 0 : _a.call(mode, record)).then(async () => {
+            var _a;
+            if (generation !== operation) {
+                return;
+            }
+            if (leave) {
+                startLeaving();
+            }
+            if (record.state === SOUND_STATE_PLAYING) {
+                await ((_a = fades.get(record)) === null || _a === void 0 ? void 0 : _a.to(1, duration));
             }
         }).catch(reportError);
     };
@@ -1016,10 +1057,27 @@ function createQueueChannel(context, settings, createMode) {
         safely(() => { var _a, _b; return (_b = (_a = record.callbacks).onSeeking) === null || _b === void 0 ? void 0 : _b.call(_a, percent, duration !== null && duration !== void 0 ? duration : 0, position); });
         if (record.state === SOUND_STATE_PLAYING) {
             transition(record, 'seek');
-            await mode.seek(record, position);
-            // a pause can come in while the mode seeks
+            const generation = operation;
+            if (declick > 0) {
+                // silent before the jump
+                await (await fadeOf(record)).to(0, declick);
+                // a pause or a stop came in meanwhile (they keep the seek target)
+                if (record.state !== SOUND_STATE_SEEKING) {
+                    return;
+                }
+            }
+            // a seek while this one waited only stored its position: the newest one wins
+            let target;
+            do {
+                target = record.position;
+                await mode.seek(record, target);
+                // a pause can come in while the mode seeks
+            } while (record.state === SOUND_STATE_SEEKING && record.position !== target);
             if (record.state === SOUND_STATE_SEEKING) {
                 transition(record, 'seeked');
+                if (declick > 0) {
+                    fadeInWhenAudible(record, declick, generation, false);
+                }
             }
         }
     };
@@ -1065,18 +1123,36 @@ function createQueueChannel(context, settings, createMode) {
     };
     // ---- playback
     async function play(playOptions = {}) {
+        const playing = playSound(playOptions);
+        // (playSound() got its operation before its first await)
+        const generation = operation;
+        starting = generation;
         try {
-            return await playSound(playOptions);
+            return await playing;
         }
         finally {
+            if (starting === generation) {
+                starting = 0;
+            }
             // a play() that didn't start its sound (not allowed, overtaken, failed)
             context.pauseSilentModeWhenIdle();
         }
     }
     async function playSound(playOptions) {
-        var _a, _b, _c, _d, _e;
+        var _a, _b, _c, _d;
         ensureConnected();
+        const waitFor = stopping;
+        if (waitFor !== null) {
+            // the stop() goes first, like without its declick (stop() then play() starts over);
+            // the audio elements and the context during the user interaction all the same
+            waitFor.replayed = true;
+            context.unlockChannels();
+            graph.resume().catch(() => { });
+            await waitFor.done;
+        }
         const fade = assertFade((_a = playOptions.fade) !== null && _a !== void 0 ? _a : settings.fade);
+        // the fade in of the sound that starts: the crossfade, else the declick
+        const fadeIn = fade > 0 ? fade : declick;
         operation += 1;
         const generation = operation;
         const resolved = resolveSound(queue, (_b = playOptions.whichSound) !== null && _b !== void 0 ? _b : 'current', settings.loopQueue);
@@ -1085,7 +1161,10 @@ function createQueueChannel(context, settings, createMode) {
         }
         const record = resolved.item;
         const view = viewOf(record);
-        if (fade > 0) {
+        const previous = currentRecord();
+        // a crossfade from a sound that plays to another one needs the second audio element, a
+        // resume doesn't
+        if (fade > 0 && previous !== null && previous !== record && isSounding(previous)) {
             secondElement = true;
         }
         // the audio elements of every channel (iOS), during the user interaction that called play()
@@ -1094,28 +1173,39 @@ function createQueueChannel(context, settings, createMode) {
         // progress (Safari allows it only then), the sound loads meanwhile
         const resuming = graph.resume();
         resuming.catch(() => { });
-        const previous = currentRecord();
         setCurrentIndex(resolved.index);
         // a sound that fades out and gets played again stays
         leaving.delete(record);
+        // without a crossfade the sounds that still fade out go now, in the declick time
+        const switching = [];
+        if (fade === 0) {
+            if (declick > 0) {
+                for (const leavingRecord of leaving.keys()) {
+                    switching.push(fadeOut(leavingRecord, declick));
+                }
+            }
+            else {
+                haltLeaving();
+            }
+        }
         if (previous !== null && previous !== record) {
-            if (fade > 0 && (previous.state === SOUND_STATE_PLAYING || previous.state === SOUND_STATE_SEEKING)) {
-                leaving.set(previous, { duration: fade, started: false });
+            if (isSounding(previous) && fadeIn > 0) {
+                // (a crossfade: it fades out once the new sound plays)
+                leaving.set(previous, { duration: fadeIn, started: false, done: Promise.resolve() });
+                if (fade === 0) {
+                    switching.push(fadeOut(previous, declick));
+                }
             }
             else {
                 haltRecord(previous);
             }
-        }
-        if (fade === 0) {
-            // no crossfade: the sounds that still fade out stop now
-            haltLeaving();
         }
         // also during the user interaction (iOS)
         silentMode.play(!isAudioMode);
         const { playTimeOffset } = playOptions;
         if (record.state === SOUND_STATE_PLAYING || record.state === SOUND_STATE_SEEKING) {
             // back to full gain (from where a fade out of it is), the others fade out now
-            void ((_c = fades.get(record)) === null || _c === void 0 ? void 0 : _c.to(1, fade));
+            void ((_c = fades.get(record)) === null || _c === void 0 ? void 0 : _c.to(1, fadeIn));
             startLeaving();
             if (playTimeOffset !== undefined) {
                 await seekRecord(record, playTimeOffset);
@@ -1125,6 +1215,14 @@ function createQueueChannel(context, settings, createMode) {
         // the offset is the position from now on: a seek while the sound loads wins (the last call)
         if (playTimeOffset !== undefined) {
             record.position = playTimeOffset;
+        }
+        // the sounds that switch off keep their audio elements until they are silent (audio
+        // mode: a playlist plays in one element, the next sound takes the one of the last)
+        if (switching.length > 0) {
+            await Promise.all(switching);
+            if (generation !== operation) {
+                return view;
+            }
         }
         // the audio elements are taken: this sound takes the one of another sound (no callbacks,
         // like switching sounds)
@@ -1158,7 +1256,7 @@ function createQueueChannel(context, settings, createMode) {
         }
         // the gain the sound starts with: silence for a fade in, else full (a fade out may have
         // left it at 0)
-        if (fade > 0) {
+        if (fadeIn > 0) {
             const recordFade = await fadeOf(record);
             if (generation === operation) {
                 await recordFade.to(0, 0);
@@ -1189,10 +1287,12 @@ function createQueueChannel(context, settings, createMode) {
         transition(record, 'start');
         record.position = position;
         beginProgress(record);
-        if (fade > 0) {
-            void ((_e = fades.get(record)) === null || _e === void 0 ? void 0 : _e.to(1, fade));
+        if (fadeIn > 0) {
+            fadeInWhenAudible(record, fadeIn, generation, true);
         }
-        startLeaving();
+        else {
+            startLeaving();
+        }
         if (!record.hasStarted) {
             record.hasStarted = true;
             safely(() => { var _a, _b; return (_b = (_a = record.callbacks).onStarted) === null || _b === void 0 ? void 0 : _b.call(_a, playTimeOffset !== null && playTimeOffset !== void 0 ? playTimeOffset : 0); });
@@ -1202,13 +1302,13 @@ function createQueueChannel(context, settings, createMode) {
         }
         return view;
     }
-    // the sound that pause({ fade }) or stop({ fade }) fades out: the page getting hidden leaves it
+    // the sound that a pause() or a stop() fades out: the page getting hidden leaves it
     let silencing = null;
     // fades the current sound out, false when a newer action took over meanwhile
     const fadeToSilence = async (record, fade) => {
         operation += 1;
         const generation = operation;
-        silencing = record;
+        silencing = { record, generation };
         try {
             const recordFade = await fadeOf(record);
             if (generation !== operation) {
@@ -1218,16 +1318,16 @@ function createQueueChannel(context, settings, createMode) {
             return reached && generation === operation;
         }
         finally {
-            if (generation === operation) {
+            // (also when a newer action took over, unless it is a newer pause or stop)
+            if ((silencing === null || silencing === void 0 ? void 0 : silencing.generation) === generation) {
                 silencing = null;
             }
         }
     };
-    const isSounding = (record) => record.state === SOUND_STATE_PLAYING || record.state === SOUND_STATE_SEEKING;
     async function pause(fadeOptions = {}) {
         var _a;
         ensureConnected();
-        const fade = assertFade((_a = fadeOptions.fade) !== null && _a !== void 0 ? _a : 0);
+        const fade = assertFade((_a = fadeOptions.fade) !== null && _a !== void 0 ? _a : 0) || declick;
         const record = currentRecord();
         if (record === null) {
             return null;
@@ -1259,10 +1359,28 @@ function createQueueChannel(context, settings, createMode) {
         }
         return viewOf(record);
     }
+    // the declick of a stop(): the sound fades out, then it stops whatever came meanwhile
+    const declickAndStop = async (record) => {
+        operation += 1;
+        const generation = operation;
+        silencing = { record, generation };
+        try {
+            await (await fadeOf(record)).to(0, declick);
+        }
+        finally {
+            if ((silencing === null || silencing === void 0 ? void 0 : silencing.generation) === generation) {
+                silencing = null;
+            }
+        }
+        operation += 1;
+        stopRecord(record);
+        haltLeaving();
+    };
     async function stop(fadeOptions = {}) {
         var _a;
         ensureConnected();
-        const fade = assertFade((_a = fadeOptions.fade) !== null && _a !== void 0 ? _a : 0);
+        const ownFade = assertFade((_a = fadeOptions.fade) !== null && _a !== void 0 ? _a : 0);
+        const fade = ownFade || declick;
         const record = currentRecord();
         if (record === null) {
             return null;
@@ -1272,6 +1390,22 @@ function createQueueChannel(context, settings, createMode) {
             // the sounds that leave go within the same time, also while the new one still loads
             for (const leavingRecord of leaving.keys()) {
                 fadeOut(leavingRecord, fade);
+            }
+            if (sounding && ownFade === 0) {
+                const entry = { done: declickAndStop(record), replayed: false };
+                stopping = entry;
+                try {
+                    await entry.done;
+                }
+                finally {
+                    if (stopping === entry) {
+                        stopping = null;
+                    }
+                }
+                if (!entry.replayed) {
+                    await context.freezeWhenIdle();
+                }
+                return viewOf(record);
             }
             if (sounding && !await fadeToSilence(record, fade)) {
                 return viewOf(record);
@@ -1521,7 +1655,7 @@ function createQueueChannel(context, settings, createMode) {
             haltLeaving();
             const current = currentRecord();
             // (pause({ fade }) or stop({ fade }) of the app is on its way)
-            pausedByVisibility = (current === null || current === void 0 ? void 0 : current.state) === SOUND_STATE_PLAYING && current !== silencing;
+            pausedByVisibility = (current === null || current === void 0 ? void 0 : current.state) === SOUND_STATE_PLAYING && current !== (silencing === null || silencing === void 0 ? void 0 : silencing.record);
             if (pausedByVisibility) {
                 pause().catch(reportError);
             }
@@ -2074,6 +2208,9 @@ function hasName(error, name) {
 // PLAYER_MODE_AUDIO: streams through audio elements, each wrapped in a MediaElementAudioSourceNode.
 // On iOS an element has to be unlocked during a user interaction, then it gets reused: the mode
 // keeps two (a crossfade plays both), both get warmed in the same user interaction
+// ms: how often whenAudible() looks at an element's currentTime, and for how long at most
+const AUDIBLE_CHECK_TIME = 5;
+const AUDIBLE_TIMEOUT = 300;
 function createAudioElementMode(graph, environment, options) {
     const slots = Array.from({ length: SLOTS }, () => ({ element: null, sourceNode: null, holder: null, loadedSound: null, playingSound: null, connectedGain: null, generation: 0, stopProgressWatch: null, lastUsed: 0, warmed: false }));
     const gains = new Map();
@@ -2304,6 +2441,28 @@ function createAudioElementMode(graph, environment, options) {
                 slot.element.currentTime = position;
             }
         },
+        // the element's currentTime moves once its samples flow (Firefox: about 50 ms after
+        // play() resolved, its first samples reach the graph before that); in Chromium at once
+        whenAudible: (sound) => new Promise((resolve) => {
+            const slot = slotOf(sound);
+            const element = slot === null || slot === void 0 ? void 0 : slot.element;
+            if (slot === undefined || element == null || slot.playingSound !== sound) {
+                resolve();
+                return;
+            }
+            const from = element.currentTime;
+            let checks = 0;
+            const check = () => {
+                if (element.currentTime !== from || slot.playingSound !== sound || checks >= AUDIBLE_TIMEOUT / AUDIBLE_CHECK_TIME) {
+                    resolve();
+                }
+                else {
+                    checks += 1;
+                    environment.setTimeout(check, AUDIBLE_CHECK_TIME);
+                }
+            };
+            check();
+        }),
         stop,
         release: (sound) => {
             var _a;
@@ -2658,6 +2817,7 @@ const DEFAULT_OPTIONS = {
     playNextOnEnded: true,
     stopOnReset: true,
     fade: 0,
+    declickTime: 25,
     visibilityWatch: false,
     visibilityHiddenAction: VISIBILITY_HIDDEN_ACTION_PAUSE,
     unlockAudioOnFirstUserInteraction: false,
@@ -2718,6 +2878,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
     const options = playerOptionsOf(userOptions);
     assertVolume(options.volume);
     assertFade(options.fade);
+    assertFade(options.declickTime, 'declickTime');
     const reason = unsupported(environment, options.loadPlayerMode, userOptions.audioContext !== undefined);
     if (reason !== null) {
         throw new PlayerError('not_supported', reason);
@@ -2780,7 +2941,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         },
     };
     const addChannel = (channelOptions) => {
-        var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k;
+        var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l;
         const loadPlayerMode = (_a = channelOptions.loadPlayerMode) !== null && _a !== void 0 ? _a : PLAYER_MODE_AUDIO;
         const channelMode = modeFor(environment, loadPlayerMode, {
                 addAudioElementsToDom: (_b = channelOptions.addAudioElementsToDom) !== null && _b !== void 0 ? _b : false,
@@ -2798,6 +2959,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
             playNextOnEnded: (_h = channelOptions.playNextOnEnded) !== null && _h !== void 0 ? _h : true,
             stopOnReset: (_j = channelOptions.stopOnReset) !== null && _j !== void 0 ? _j : true,
             fade: (_k = channelOptions.fade) !== null && _k !== void 0 ? _k : 0,
+            declickTime: (_l = channelOptions.declickTime) !== null && _l !== void 0 ? _l : options.declickTime,
             volumeTransitionTime: options.volumeTransitionTime,
             onVolumeChange: channelOptions.onVolumeChange,
             onCurrentSoundChange: channelOptions.onCurrentSoundChange,
@@ -2837,6 +2999,9 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         checkChannelOptions(channelOptions);
         if (channelOptions.fade !== undefined) {
             assertFade(channelOptions.fade);
+        }
+        if (channelOptions.declickTime !== undefined) {
+            assertFade(channelOptions.declickTime, 'declickTime');
         }
         const reasonForChannel = unsupported(environment, (_a = channelOptions.loadPlayerMode) !== null && _a !== void 0 ? _a : PLAYER_MODE_AUDIO, true);
         if (reasonForChannel !== null) {

@@ -60,6 +60,7 @@ interface PlayerOptions {
     playNextOnEnded?: boolean;
     stopOnReset?: boolean;
     fade?: number;
+    declickTime?: number;
     visibilityWatch?: boolean;
     visibilityHiddenAction?: VisibilityHiddenAction;
     unlockAudioOnFirstUserInteraction?: boolean;
@@ -233,6 +234,7 @@ interface QueueChannelOptions {
     playNextOnEnded?: boolean;
     stopOnReset?: boolean;
     fade?: number;
+    declickTime?: number;
     crossOrigin?: CrossOrigin;
     addAudioElementsToDom?: boolean;
     onVolumeChange?: OnVolumeChangeCallback;

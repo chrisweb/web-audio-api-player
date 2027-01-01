@@ -69,6 +69,7 @@ export default defineConfig([
                 sleep: 'readonly',
                 waitPlaying: 'readonly',
                 waitFor: 'readonly',
+                recordOutput: 'readonly',
                 makeWav: 'readonly',
                 wavUrl: 'readonly',
                 hide: 'readonly',
