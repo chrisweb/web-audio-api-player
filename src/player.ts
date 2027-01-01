@@ -122,7 +122,7 @@ export function isSupportedIn(environment: Environment, loadPlayerMode: PlayerMo
 }
 
 // the player mode of a channel
-function modeFor(environment: Environment, loadPlayerMode: PlayerMode, settings: { addAudioElementsToDom: boolean, crossOrigin: CrossOrigin }): (graph: ChannelGraph) => PlaybackMode {
+function modeFor(environment: Environment, loadPlayerMode: PlayerMode, settings: { addAudioElementsToDom: boolean, crossOrigin: CrossOrigin, elementId: string | null }): (graph: ChannelGraph) => PlaybackMode {
     return (graph) => loadPlayerMode === PLAYER_MODE_AUDIO
         ? createAudioElementMode(graph, environment, settings)
         : createBufferMode(graph, loadPlayerMode === PLAYER_MODE_FETCH ? createFetchLoader(environment, settings.crossOrigin) : createXhrLoader(environment, settings.crossOrigin))
@@ -211,7 +211,12 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         const loadPlayerMode = channelOptions.loadPlayerMode ?? PLAYER_MODE_AUDIO
         const channelMode = createMode !== undefined
             ? (channelGraph: ChannelGraph) => createMode(channelGraph, { name: channelOptions.name, loadPlayerMode })
-            : modeFor(environment, loadPlayerMode, { addAudioElementsToDom: channelOptions.addAudioElementsToDom ?? false, crossOrigin: channelOptions.crossOrigin ?? options.crossOrigin })
+            : modeFor(environment, loadPlayerMode, {
+                addAudioElementsToDom: channelOptions.addAudioElementsToDom ?? false,
+                crossOrigin: channelOptions.crossOrigin ?? options.crossOrigin,
+                // one element in the page has it (5.x had one element)
+                elementId: channelOptions.name === DEFAULT_CHANNEL ? 'web-audio-api-player' : null,
+            })
         const channel = createQueueChannel(context, {
             name: channelOptions.name,
             loadPlayerMode,
@@ -307,6 +312,8 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
     async function stopAll(fadeOptions?: FadeOptions): Promise<void> {
         ensureConnected()
         await Promise.all(channels.map((channel) => channel.stop(fadeOptions)))
+        // (each channel asked while the others still played)
+        await context.freezeWhenIdle()
     }
 
     // ---- the master volume

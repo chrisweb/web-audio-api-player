@@ -62,7 +62,7 @@ async function setup(modeOptions: { addAudioElementsToDom?: boolean, crossOrigin
             return created
         },
     }
-    const mode = createAudioElementMode(createChannelGraph(graph, { gain: 1, volumeTransitionTime: 100 }), testEnvironment, { addAudioElementsToDom: modeOptions.addAudioElementsToDom ?? false, crossOrigin: modeOptions.crossOrigin ?? 'anonymous' })
+    const mode = createAudioElementMode(createChannelGraph(graph, { gain: 1, volumeTransitionTime: 100 }), testEnvironment, { addAudioElementsToDom: modeOptions.addAudioElementsToDom ?? false, crossOrigin: modeOptions.crossOrigin ?? 'anonymous', elementId: 'web-audio-api-player' })
     return {
         mode, graph, browser, connections, loads, elements,
         get element() { return element as HTMLAudioElement },
@@ -434,5 +434,24 @@ test('when the player keeps both sounds that have an element, the one that doesn
     assert.equal(t.mode.evicts(t.sound('c'), [a, b]), a)
     // the one it keeps stays when the other one can go
     assert.equal(t.mode.evicts(t.sound('c'), [a]), b)
+    await t.restore()
+})
+
+test('start() of a sound the mode released returns false, it doesn\'t throw', async () => {
+    const t = await setup()
+    const a = await loaded(t, 'a')
+    t.mode.release(a)
+    assert.equal(await t.mode.start(a, 0, () => {}), false)
+    await t.restore()
+})
+
+test('a start() that dispose() interrupts creates no new element', async () => {
+    const t = await setup()
+    const a = await loaded(t, 'a')
+    const before = t.elements.length
+    const starting = t.mode.start(a, 0, () => {})
+    t.mode.dispose()
+    assert.equal(await starting, false)
+    assert.equal(t.elements.length, before)
     await t.restore()
 })

@@ -16,6 +16,8 @@ import { installBrowser } from '../helpers/browser.ts'
 
 afterEach(cleanupPlayers)
 
+const sleep = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms) })
+
 const addTo = (channel: QueueChannel, id: string): SoundView => channel.addSoundToQueue({ soundAttributes: { id, source: { url: `${id}.mp3`, codec: 'mp3' } } })
 
 test('two queue channels play at the same time, each keeps its own queue and current sound', async () => {
@@ -220,4 +222,71 @@ test('a play() of one channel warms the audio elements of every channel in the u
     assert.equal(t.controlOf('ambient').unlocks, 2)
     await playing
     await t.restore()
+})
+
+test('stopAll() suspends the context once every channel stopped, also with a sounds channel after the queue channels', async () => {
+    const t = createTestPlayer()
+    t.add('song')
+    const effects = t.player.addSoundsChannel({ name: 'effects' })
+    const context = await t.player.getAudioContext()
+    effects.addSound({ id: 'hum', audioBuffer: context.createBuffer(1, 44100, 44100), loop: true })
+    await t.player.play()
+    effects.play('hum')
+    await settle()
+    await t.player.stopAll()
+    assert.equal(context.state, 'suspended')
+    await t.restore()
+})
+
+test('removeChannel() during a crossfade makes no new nodes afterwards', async () => {
+    let gains = 0
+    const t = createTestPlayer({}, {}, (environment) => ({
+        ...environment,
+        createAudioContext: () => {
+            const context = environment.createAudioContext()
+            const createGain = context.createGain.bind(context)
+            context.createGain = () => {
+                gains += 1
+                return createGain()
+            }
+            return context
+        },
+    }))
+    const ambient = t.player.addQueueChannel({ name: 'ambient' })
+    addTo(ambient, 'rain')
+    addTo(ambient, 'wind')
+    await ambient.play()
+    await ambient.play({ whichSound: 'wind', fade: 100 })
+    await t.player.removeChannel('ambient')
+    const before = gains
+    await sleep(150)
+    assert.equal(gains, before)
+    await t.restore()
+})
+
+test('a play() whose sound left the queue (resetQueue() without stopOnReset) doesn\'t start it', async () => {
+    const t = createTestPlayer({ stopOnReset: false })
+    const a = t.add('a')
+    t.control.manualStarts = true
+    const playing = t.player.play()
+    await settle()
+    await t.player.resetQueue()
+    t.control.finishStart('a')
+    await playing
+    assert.equal(a.state, STOPPED)
+    assert.deepEqual(t.player.getQueue(), [])
+    assert.equal(t.player.getChannel().isPlaying(), false)
+    await t.restore()
+})
+
+test('with several audio mode channels in the page only one element has the id web-audio-api-player', async () => {
+    const browser = installBrowser()
+    const player = createPlayerWithEnvironment({ persistVolume: false, addAudioElementsToDom: true }, browserEnvironment(browser.globals))
+    player.addQueueChannel({ name: 'ambient', addAudioElementsToDom: true })
+    await player.manuallyUnlockAudio().catch(() => {})
+    const document = browser.window.document as unknown as Document
+    assert.equal(document.querySelectorAll('audio').length, 4)
+    assert.equal(document.querySelectorAll('#web-audio-api-player').length, 1)
+    await player.disconnect()
+    await browser.restore()
 })

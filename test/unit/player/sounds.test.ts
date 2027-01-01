@@ -430,3 +430,18 @@ test('a play stopped at any moment before its source starts never starts one', a
     }
     await t.restore()
 })
+
+test('a sound without a playable source fails every load, each load tries again', async () => {
+    let checks = 0
+    const t = createTestPlayer({}, { canPlayType: () => {
+        checks += 1
+        return ''
+    } })
+    const effects = t.player.addSoundsChannel({ name: 'effects' })
+    effects.addSound({ id: 'x', source: { url: 'x.ogg', codec: 'ogg' } })
+    await assert.rejects(effects.loadSound('x'), { name: 'PlayerError', code: 'no_supported_source' })
+    const first = checks
+    await assert.rejects(effects.loadSound('x'), { name: 'PlayerError', code: 'no_supported_source' })
+    assert.ok(checks > first)
+    await t.restore()
+})

@@ -125,40 +125,46 @@ export function createSoundsChannel(context: ChannelContext, settings: SoundsCha
 
     // ---- loading
 
+    const decodeEntry = async (entry: SoundEntry, signal: AbortSignal): Promise<void> => {
+        let data = entry.arrayBuffer
+        if (data === null) {
+            const chosen = chooseSource(entry.sources, settings.soundsBaseUrl, environment.canPlayType, entry.id)
+            try {
+                data = await load(chosen.url, signal, () => {})
+            } catch (error) {
+                throw withSoundId(error, entry.id)
+            }
+        }
+        const audioContext = await graph.getContext()
+        let audioBuffer: AudioBuffer
+        try {
+            // decoding detaches the array buffer, decode a copy to keep it
+            audioBuffer = await decode(audioContext, data.slice(0))
+        } catch (error) {
+            throw new PlayerError('decode_failed', `sound "${String(entry.id)}" could not be decoded`, { soundId: entry.id, cause: error })
+        }
+        // removeSound() or the end of the channel came in meanwhile
+        throwIfAborted(signal)
+        entry.audioBuffer = audioBuffer
+        entry.arrayBuffer = null
+    }
+
+    // one load per sound at a time; a failed one doesn't stay: the next load tries again
     const loadEntry = (entry: SoundEntry): Promise<void> => {
         if (entry.audioBuffer !== null) {
             return Promise.resolve()
         }
-        entry.loading ??= (async () => {
+        if (entry.loading === null) {
             const controller = new AbortController()
             entry.controller = controller
-            try {
-                let data = entry.arrayBuffer
-                if (data === null) {
-                    const chosen = chooseSource(entry.sources, settings.soundsBaseUrl, environment.canPlayType, entry.id)
-                    try {
-                        data = await load(chosen.url, controller.signal, () => {})
-                    } catch (error) {
-                        throw withSoundId(error, entry.id)
-                    }
+            const loading: Promise<void> = decodeEntry(entry, controller.signal).finally(() => {
+                if (entry.loading === loading) {
+                    entry.loading = null
+                    entry.controller = null
                 }
-                const audioContext = await graph.getContext()
-                let audioBuffer: AudioBuffer
-                try {
-                    // decoding detaches the array buffer, decode a copy to keep it
-                    audioBuffer = await decode(audioContext, data.slice(0))
-                } catch (error) {
-                    throw new PlayerError('decode_failed', `sound "${String(entry.id)}" could not be decoded`, { soundId: entry.id, cause: error })
-                }
-                // removeSound() or the end of the channel came in meanwhile
-                throwIfAborted(controller.signal)
-                entry.audioBuffer = audioBuffer
-                entry.arrayBuffer = null
-            } finally {
-                entry.loading = null
-                entry.controller = null
-            }
-        })()
+            })
+            entry.loading = loading
+        }
         return entry.loading
     }
 
