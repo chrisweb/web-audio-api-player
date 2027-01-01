@@ -36,6 +36,8 @@ async function setup(modeOptions: { addAudioElementsToDom?: boolean, crossOrigin
         gain.disconnect = ((...args: []) => { connections.push(`${name} disconnected`); disconnect(...args) }) as typeof gain.disconnect
         return gain
     }
+    // the mode has two elements: the one that loaded last is the one the tests talk to
+    const elements: HTMLAudioElement[] = []
     let element: HTMLAudioElement | null = null
     let playBehaviour: PlayBehaviour = () => Promise.resolve()
     let duration = Number.NaN
@@ -47,18 +49,22 @@ async function setup(modeOptions: { addAudioElementsToDom?: boolean, crossOrigin
         createAudioElement: () => {
             const created = createAudioElement()
             created.play = () => playBehaviour()
-            created.load = () => { loads.push(created.src) }
+            created.load = () => {
+                loads.push(created.src)
+                element = created
+            }
             Object.defineProperty(created, 'duration', { get: () => duration })
             Object.defineProperty(created, 'buffered', { get: () => ({ length: buffered.length, start: (i: number) => buffered[i]?.[0], end: (i: number) => buffered[i]?.[1] }) })
             let currentTime = 0
             Object.defineProperty(created, 'currentTime', { get: () => currentTime, set: (value: number) => { currentTime = value } })
-            element = created
+            elements.push(created)
+            element ??= created
             return created
         },
     }
     const mode = createAudioElementMode(createChannelGraph(graph, { gain: 1, volumeTransitionTime: 100 }), testEnvironment, { addAudioElementsToDom: modeOptions.addAudioElementsToDom ?? false, crossOrigin: modeOptions.crossOrigin ?? 'anonymous' })
     return {
-        mode, graph, browser, connections, loads,
+        mode, graph, browser, connections, loads, elements,
         get element() { return element as HTMLAudioElement },
         get sourceNode() { return sourceNode },
         fire: (type: string) => element?.dispatchEvent(new browser.window.Event(type) as unknown as Event),
@@ -329,5 +335,69 @@ test('release() stops a sound, disconnects and forgets its gain node, and the el
     const again = await loaded(t, 'a')
     await t.mode.start(again, 0, () => {})
     assert.equal(t.connections[t.connections.length - 1], 'connect gain5')
+    await t.restore()
+})
+
+test('unlock() creates both elements and warms them in the same instant (iOS): a play() and a pause() each, once', async () => {
+    const t = await setup()
+    const calls: string[] = []
+    t.setPlay(() => {
+        calls.push('play')
+        return Promise.resolve()
+    })
+    t.mode.unlock?.()
+    assert.equal(t.elements.length, 2)
+    for (const element of t.elements) {
+        assert.ok(element.src.startsWith('data:audio/wav;base64,'))
+        assert.equal(element.paused, true)
+    }
+    assert.deepEqual(calls, ['play', 'play'])
+    t.mode.unlock?.()
+    assert.deepEqual(calls, ['play', 'play'])
+    await t.restore()
+})
+
+test('loading another sound while one plays uses the second element and the first one plays on', async () => {
+    const t = await setup()
+    const a = await loaded(t, 'a')
+    await t.mode.start(a, 0, () => {})
+    const b = t.sound('b')
+    assert.equal(t.mode.evicts(b), null)
+    const loading = t.mode.load(b, signal(), () => {})
+    t.fire('canplaythrough')
+    await loading
+    assert.equal(t.elements.length, 2)
+    assert.notEqual(a.audioElement, b.audioElement)
+    assert.equal(t.mode.isLoaded(a), true)
+    assert.equal(t.mode.isLoaded(b), true)
+    // both play at the same time (a crossfade): starting b doesn't pause a
+    let pausedA = false
+    const elementA = a.audioElement as HTMLAudioElement
+    elementA.pause = () => { pausedA = true }
+    assert.equal(await t.mode.start(b, 0, () => {}), true)
+    assert.equal(pausedA, false)
+    await t.restore()
+})
+
+test('a third sound takes the element of the sound that doesn\'t play, else the one that started longest ago', async () => {
+    const t = await setup()
+    const a = await loaded(t, 'a')
+    await t.mode.start(a, 0, () => {})
+    const b = await loaded(t, 'b')
+    const c = t.sound('c')
+    // b doesn't play
+    assert.equal(t.mode.evicts(c), b)
+    const element = b.audioElement
+    const loading = t.mode.load(c, signal(), () => {})
+    t.fire('canplaythrough')
+    await loading
+    assert.equal(c.audioElement, element)
+    assert.equal(b.audioElement, null)
+    assert.equal(t.mode.isLoaded(b), false)
+    // both play: the one that started first goes
+    await t.mode.start(c, 0, () => {})
+    assert.equal(t.mode.evicts(t.sound('d')), a)
+    // a sound that has an element keeps it
+    assert.equal(t.mode.evicts(a), null)
     await t.restore()
 })

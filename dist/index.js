@@ -1034,7 +1034,7 @@ function createQueueChannel(context, settings, createMode) {
         }
     }
     async function playSound(playOptions) {
-        var _a, _b, _c, _d, _e;
+        var _a, _b, _c, _d, _e, _f;
         ensureConnected();
         const fade = assertFade((_a = playOptions.fade) !== null && _a !== void 0 ? _a : settings.fade);
         operation += 1;
@@ -1045,6 +1045,8 @@ function createQueueChannel(context, settings, createMode) {
         }
         const record = resolved.item;
         const view = viewOf(record);
+        // the audio elements (iOS), while the user interaction that called play() is in progress
+        (_c = mode.unlock) === null || _c === void 0 ? void 0 : _c.call(mode);
         // starts the audio context while the user interaction that called play() is still in
         // progress (Safari allows it only then), the sound loads meanwhile
         const resuming = graph.resume();
@@ -1070,7 +1072,7 @@ function createQueueChannel(context, settings, createMode) {
         const { playTimeOffset } = playOptions;
         if (record.state === SOUND_STATE_PLAYING || record.state === SOUND_STATE_SEEKING) {
             // back to full gain (from where a fade out of it is), the others fade out now
-            void ((_c = fades.get(record)) === null || _c === void 0 ? void 0 : _c.to(1, fade));
+            void ((_d = fades.get(record)) === null || _d === void 0 ? void 0 : _d.to(1, fade));
             startLeaving();
             if (playTimeOffset !== undefined) {
                 await seekRecord(record, playTimeOffset);
@@ -1080,6 +1082,12 @@ function createQueueChannel(context, settings, createMode) {
         // the offset is the position from now on: a seek while the sound loads wins (the last call)
         if (playTimeOffset !== undefined) {
             record.position = playTimeOffset;
+        }
+        // the audio elements are taken: this sound takes the one of another sound (no callbacks,
+        // like switching sounds)
+        const evicted = mode.isLoaded(record) ? null : mode.evicts(record);
+        if (evicted !== null) {
+            haltRecord(evicted);
         }
         try {
             await loadIfNeeded(record);
@@ -1113,7 +1121,7 @@ function createQueueChannel(context, settings, createMode) {
             }
         }
         else {
-            await ((_d = fades.get(record)) === null || _d === void 0 ? void 0 : _d.to(1, 0));
+            await ((_e = fades.get(record)) === null || _e === void 0 ? void 0 : _e.to(1, 0));
         }
         if (generation !== operation) {
             return view;
@@ -1138,7 +1146,7 @@ function createQueueChannel(context, settings, createMode) {
         record.position = position;
         beginProgress(record);
         if (fade > 0) {
-            void ((_e = fades.get(record)) === null || _e === void 0 ? void 0 : _e.to(1, fade));
+            void ((_f = fades.get(record)) === null || _f === void 0 ? void 0 : _f.to(1, fade));
         }
         startLeaving();
         if (!record.hasStarted) {
@@ -1282,11 +1290,13 @@ function createQueueChannel(context, settings, createMode) {
         var _a;
         ensureConnected();
         const record = findRecord(sound);
-        const current = currentRecord();
-        if (!mode.preloads && current !== null && current !== record) {
-            // one shared audio element: loading another sound takes it from the current sound
-            operation += 1;
-            stopRecord(current);
+        const evicted = mode.evicts(record);
+        if (evicted !== null) {
+            // the audio elements are taken: loading this sound takes one from another sound
+            if (evicted === currentRecord()) {
+                operation += 1;
+            }
+            stopRecord(evicted);
         }
         try {
             await loadIfNeeded(record);
@@ -1479,88 +1489,122 @@ function throwIfAborted(signal) {
     }
 }
 
+// two elements: a crossfade plays one sound in each
+const SLOTS = 2;
 // DOMException is not an Error subclass in older browsers, compare names
 function hasName(error, name) {
     return typeof error === 'object' && error !== null && error.name === name;
 }
-// PLAYER_MODE_AUDIO: streams through an audio element. One element and one
-// MediaElementAudioSourceNode serve every sound: on iOS the element has to be
-// created and unlocked during a user interaction, then it gets reused
+// PLAYER_MODE_AUDIO: streams through audio elements, each wrapped in a MediaElementAudioSourceNode.
+// On iOS an element has to be unlocked during a user interaction, then it gets reused: the mode
+// keeps two (a crossfade plays both), both get warmed in the same user interaction
 function createAudioElementMode(graph, environment, options) {
-    let element = null;
-    let sourceNode = null;
-    // the sound whose source the element holds, and the one that plays
-    let loadedSound = null;
-    let playingSound = null;
+    const slots = Array.from({ length: SLOTS }, () => ({ element: null, sourceNode: null, holder: null, loadedSound: null, playingSound: null, connectedGain: null, generation: 0, stopProgressWatch: null, lastUsed: 0, warmed: false }));
     const gains = new Map();
-    let connectedGain = null;
-    // changes with every start, pause and stop: a start that awaited while
-    // another call happened doesn't count as playing
-    let generation = 0;
-    // the element keeps loading after canplaythrough: the progress of the last loaded sound
-    // gets reported until its whole file is there, another sound loads or it gets released
-    let progressWatch = null;
-    const getElement = () => {
-        if (element === null) {
-            element = environment.createAudioElement();
+    let uses = 0;
+    const elementOf = (slot) => {
+        if (slot.element === null) {
+            const element = environment.createAudioElement();
             element.controls = false;
             element.autoplay = false;
             element.preload = 'auto';
             // has to be set before the source, else Chrome passes silence to the audio graph (CORS)
             element.crossOrigin = options.crossOrigin;
-            element.id = 'web-audio-api-player';
+            if (slot === slots[0]) {
+                element.id = 'web-audio-api-player';
+            }
             if (options.addAudioElementsToDom) {
                 environment.document.body.appendChild(element);
             }
+            slot.element = element;
         }
-        return element;
+        return slot.element;
     };
-    // only the connection to this sound, the source node is shared
-    const disconnectSource = () => {
-        if (sourceNode !== null && connectedGain !== null) {
-            sourceNode.disconnect(connectedGain);
-            connectedGain = null;
+    const slotOf = (sound) => slots.find((slot) => slot.holder === sound);
+    // the slot a sound that has none gets: a free one, else the one of a sound that doesn't
+    // play, else the one that started longest ago
+    const slotFor = () => {
+        var _a, _b;
+        const byAge = [...slots].sort((a, b) => a.lastUsed - b.lastUsed);
+        return (_b = (_a = byAge.find((slot) => slot.holder === null)) !== null && _a !== void 0 ? _a : byAge.find((slot) => slot.playingSound === null)) !== null && _b !== void 0 ? _b : byAge[0];
+    };
+    // only the connection to this sound, the source node belongs to the slot
+    const disconnectSource = (slot) => {
+        if (slot.sourceNode !== null && slot.connectedGain !== null) {
+            slot.sourceNode.disconnect(slot.connectedGain);
+            slot.connectedGain = null;
         }
+    };
+    const stopProgressWatch = (slot) => {
+        var _a;
+        (_a = slot.stopProgressWatch) === null || _a === void 0 ? void 0 : _a.call(slot);
+        slot.stopProgressWatch = null;
     };
     const getPosition = (sound) => {
-        return element !== null && loadedSound === sound ? element.currentTime : sound.position;
+        const slot = slotOf(sound);
+        return (slot === null || slot === void 0 ? void 0 : slot.element) != null && slot.loadedSound === sound ? slot.element.currentTime : sound.position;
     };
     const halt = (sound) => {
-        generation += 1;
-        if (element !== null && loadedSound === sound) {
-            element.pause();
+        var _a;
+        const slot = slotOf(sound);
+        if (slot !== undefined) {
+            slot.generation += 1;
+            if (slot.loadedSound === sound) {
+                (_a = slot.element) === null || _a === void 0 ? void 0 : _a.pause();
+            }
+            if (slot.playingSound === sound) {
+                slot.playingSound = null;
+            }
         }
-        if (playingSound === sound) {
-            playingSound = null;
-        }
-    };
-    const stopProgressWatch = () => {
-        progressWatch === null || progressWatch === void 0 ? void 0 : progressWatch.stop();
-        progressWatch = null;
     };
     const stop = (sound) => {
         halt(sound);
-        if (connectedGain !== null && connectedGain === gains.get(sound)) {
-            disconnectSource();
+        const slot = slotOf(sound);
+        if (slot !== undefined && slot.connectedGain !== null && slot.connectedGain === gains.get(sound)) {
+            disconnectSource(slot);
         }
     };
+    // the slot lets its sound go
+    const empty = (slot) => {
+        stopProgressWatch(slot);
+        if (slot.holder !== null) {
+            slot.holder.audioElement = null;
+        }
+        slot.holder = null;
+        slot.loadedSound = null;
+    };
     return {
-        preloads: false,
-        isLoaded: (sound) => loadedSound === sound,
+        evicts: (sound) => {
+            if (slotOf(sound) !== undefined) {
+                return null;
+            }
+            return slotFor().holder;
+        },
+        isLoaded: (sound) => { var _a; return ((_a = slotOf(sound)) === null || _a === void 0 ? void 0 : _a.loadedSound) === sound; },
         load: (sound, signal, onProgress) => new Promise((resolve, reject) => {
             throwIfAborted(signal);
             const url = sound.url;
             if (url === null) {
                 throw new PlayerError('no_supported_source', `sound "${String(sound.id)}" has no url`, { soundId: sound.id });
             }
-            const audioElement = getElement();
+            let slot = slotOf(sound);
+            if (slot === undefined) {
+                slot = slotFor();
+                // (the player stopped the sound it held)
+                empty(slot);
+                slot.holder = sound;
+            }
+            const loading = slot;
+            uses += 1;
+            loading.lastUsed = uses;
+            const audioElement = elementOf(loading);
             sound.audioElement = audioElement;
-            loadedSound = null;
-            stopProgressWatch();
+            loading.loadedSound = null;
+            stopProgressWatch(loading);
             const removeProgressListener = () => {
                 audioElement.removeEventListener('progress', onProgressEvent);
             };
-            progressWatch = { sound, stop: removeProgressListener };
+            loading.stopProgressWatch = removeProgressListener;
             const cleanup = () => {
                 audioElement.removeEventListener('canplaythrough', onReady);
                 audioElement.removeEventListener('error', onError);
@@ -1568,7 +1612,7 @@ function createAudioElementMode(graph, environment, options) {
             };
             function onReady() {
                 cleanup();
-                loadedSound = sound;
+                loading.loadedSound = sound;
                 if (!sound.durationSetManually && Number.isFinite(audioElement.duration)) {
                     sound.duration = audioElement.duration;
                 }
@@ -1576,12 +1620,12 @@ function createAudioElementMode(graph, environment, options) {
             }
             function onError() {
                 cleanup();
-                stopProgressWatch();
+                stopProgressWatch(loading);
                 reject(new PlayerError('load_failed', `loading ${url} failed`, { soundId: sound.id, cause: audioElement.error }));
             }
             function onAbort() {
                 cleanup();
-                stopProgressWatch();
+                stopProgressWatch(loading);
                 reject(abortReason(signal));
             }
             function onProgressEvent() {
@@ -1593,7 +1637,7 @@ function createAudioElementMode(graph, environment, options) {
                     sound.loadingProgress = percent;
                     onProgress(percent, duration, loaded);
                     if (percent >= 100) {
-                        stopProgressWatch();
+                        stopProgressWatch(loading);
                     }
                 }
             }
@@ -1605,15 +1649,19 @@ function createAudioElementMode(graph, environment, options) {
             audioElement.load();
         }),
         start: async (sound, position, onEnded) => {
-            generation += 1;
-            const startGeneration = generation;
+            // (the player loads a sound before it starts it)
+            const slot = slotOf(sound);
+            slot.generation += 1;
+            const startGeneration = slot.generation;
+            uses += 1;
+            slot.lastUsed = uses;
             const context = await graph.getContext();
             const output = await graph.getSoundOutput(sound);
-            const audioElement = getElement();
-            if (sourceNode === null) {
-                sourceNode = context.createMediaElementSource(audioElement);
+            const audioElement = elementOf(slot);
+            if (slot.sourceNode === null) {
+                slot.sourceNode = context.createMediaElementSource(audioElement);
             }
-            if (generation !== startGeneration) {
+            if (slot.generation !== startGeneration) {
                 return false;
             }
             let gain = gains.get(sound);
@@ -1623,26 +1671,26 @@ function createAudioElementMode(graph, environment, options) {
                 gain.connect(output);
                 gains.set(sound, gain);
             }
-            if (connectedGain !== gain) {
-                disconnectSource();
-                sourceNode.connect(gain);
-                connectedGain = gain;
+            if (slot.connectedGain !== gain) {
+                disconnectSource(slot);
+                slot.sourceNode.connect(gain);
+                slot.connectedGain = gain;
             }
             audioElement.loop = sound.loop;
             audioElement.onended = () => {
-                if (playingSound === sound) {
-                    playingSound = null;
+                if (slot.playingSound === sound) {
+                    slot.playingSound = null;
                     onEnded();
                 }
             };
             audioElement.currentTime = position;
-            playingSound = sound;
+            slot.playingSound = sound;
             try {
                 await audioElement.play();
             }
             catch (error) {
-                if (playingSound === sound) {
-                    playingSound = null;
+                if (slot.playingSound === sound) {
+                    slot.playingSound = null;
                 }
                 // a pause, a stop or another load interrupted play()
                 if (hasName(error, 'AbortError')) {
@@ -1654,7 +1702,7 @@ function createAudioElementMode(graph, environment, options) {
                 throw new PlayerError('load_failed', `sound "${String(sound.id)}" could not be played`, { soundId: sound.id, cause: error });
             }
             // Firefox can resolve play() although a pause() came in while it was pending
-            return generation === startGeneration;
+            return slot.generation === startGeneration;
         },
         pause: (sound) => {
             const position = getPosition(sound);
@@ -1662,8 +1710,9 @@ function createAudioElementMode(graph, environment, options) {
             return position;
         },
         seek: async (sound, position) => {
-            if (element !== null && loadedSound === sound) {
-                element.currentTime = position;
+            const slot = slotOf(sound);
+            if ((slot === null || slot === void 0 ? void 0 : slot.element) != null && slot.loadedSound === sound) {
+                slot.element.currentTime = position;
             }
         },
         stop,
@@ -1673,44 +1722,59 @@ function createAudioElementMode(graph, environment, options) {
             (_a = gains.get(sound)) === null || _a === void 0 ? void 0 : _a.disconnect();
             gains.delete(sound);
             graph.releaseSoundOutput(sound);
-            if ((progressWatch === null || progressWatch === void 0 ? void 0 : progressWatch.sound) === sound) {
-                stopProgressWatch();
-            }
-            if (loadedSound === sound) {
-                loadedSound = null;
+            const slot = slotOf(sound);
+            if (slot !== undefined) {
+                empty(slot);
             }
         },
         getPosition,
         applySettings: (sound) => {
-            if (element !== null && loadedSound === sound) {
-                element.loop = sound.loop;
+            const slot = slotOf(sound);
+            if ((slot === null || slot === void 0 ? void 0 : slot.element) != null && slot.loadedSound === sound) {
+                slot.element.loop = sound.loop;
             }
             const gain = gains.get(sound);
             if (gain !== undefined) {
                 gain.gain.value = sound.gain;
             }
         },
+        // synchronous: called during the user interaction
         unlock: () => {
-            getElement();
+            for (const slot of slots) {
+                const element = elementOf(slot);
+                if (!slot.warmed) {
+                    slot.warmed = true;
+                    // an element without a sound plays a moment of silence
+                    if (slot.holder === null) {
+                        element.src = silentWavUrl();
+                    }
+                    element.play().catch(() => { });
+                    if (slot.playingSound === null) {
+                        element.pause();
+                    }
+                }
+            }
         },
         dispose: () => {
-            generation += 1;
-            stopProgressWatch();
-            if (element !== null) {
-                element.pause();
-                element.remove();
+            var _a, _b, _c;
+            for (const slot of slots) {
+                slot.generation += 1;
+                stopProgressWatch(slot);
+                (_a = slot.element) === null || _a === void 0 ? void 0 : _a.pause();
+                (_b = slot.element) === null || _b === void 0 ? void 0 : _b.remove();
+                (_c = slot.sourceNode) === null || _c === void 0 ? void 0 : _c.disconnect();
+                slot.element = null;
+                slot.sourceNode = null;
+                slot.holder = null;
+                slot.loadedSound = null;
+                slot.playingSound = null;
+                slot.connectedGain = null;
             }
-            sourceNode === null || sourceNode === void 0 ? void 0 : sourceNode.disconnect();
             for (const [sound, gain] of gains) {
                 gain.disconnect();
                 graph.releaseSoundOutput(sound);
             }
             gains.clear();
-            element = null;
-            sourceNode = null;
-            loadedSound = null;
-            playingSound = null;
-            connectedGain = null;
         },
     };
 }
@@ -1809,7 +1873,7 @@ function createBufferMode(graph, load) {
         graph.releaseSoundOutput(sound);
     };
     return {
-        preloads: true,
+        evicts: () => null,
         isLoaded: (sound) => sound.audioBuffer !== null,
         load: async (sound, signal, onProgress) => {
             if (sound.audioBuffer !== null) {

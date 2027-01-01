@@ -366,6 +366,8 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
         }
         const record = resolved.item
         const view = viewOf(record)
+        // the audio elements (iOS), while the user interaction that called play() is in progress
+        mode.unlock?.()
         // starts the audio context while the user interaction that called play() is still in
         // progress (Safari allows it only then), the sound loads meanwhile
         const resuming = graph.resume()
@@ -400,6 +402,12 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
         // the offset is the position from now on: a seek while the sound loads wins (the last call)
         if (playTimeOffset !== undefined) {
             record.position = playTimeOffset
+        }
+        // the audio elements are taken: this sound takes the one of another sound (no callbacks,
+        // like switching sounds)
+        const evicted = mode.isLoaded(record) ? null : mode.evicts(record)
+        if (evicted !== null) {
+            haltRecord(evicted)
         }
         try {
             await loadIfNeeded(record)
@@ -601,11 +609,13 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
     async function loadSound(sound: SoundView | SoundId, afterLoadingAction?: AfterLoadingAction): Promise<SoundView> {
         ensureConnected()
         const record = findRecord(sound)
-        const current = currentRecord()
-        if (!mode.preloads && current !== null && current !== record) {
-            // one shared audio element: loading another sound takes it from the current sound
-            operation += 1
-            stopRecord(current)
+        const evicted = mode.evicts(record)
+        if (evicted !== null) {
+            // the audio elements are taken: loading this sound takes one from another sound
+            if (evicted === currentRecord()) {
+                operation += 1
+            }
+            stopRecord(evicted)
         }
         try {
             await loadIfNeeded(record)

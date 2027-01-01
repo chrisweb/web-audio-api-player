@@ -4,6 +4,7 @@ import { BUILDS, browserNames, launch, runInPlayerPage, closePages } from './hel
 
 const PLAYING = 'sound_state_playing'
 const STOPPED = 'sound_state_stopped'
+const AUDIO = 'player_mode_audio'
 const AJAX = 'player_mode_ajax'
 const FETCH = 'player_mode_fetch'
 
@@ -50,7 +51,7 @@ for (const browserName of browserNames()) {
             afterEach(closePages)
             after(async () => { await browser.close() })
 
-            for (const mode of [AJAX, FETCH]) {
+            for (const mode of [AUDIO, AJAX, FETCH]) {
                 test(`a crossfade plays both sounds with equal power gains, then stops the old one [${mode}]`, async () => {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async ([mode, watch]) => {
                         new Function(`(${watch})()`)()
@@ -65,12 +66,12 @@ for (const browserName of browserNames()) {
                         await sleep(500)
                         const middle = {
                             states: [a.state, b.state],
-                            running: window.__running.size,
+                            running: window.__running.size + [a, b].filter((sound) => sound.audioElement !== null && !sound.audioElement.paused).length,
                             curves: window.__curves.map(({ from, to, start, end }) => [from, to, end - start].map((value) => Math.round(value * 100) / 100 + 0)),
                             gains: window.__curves.map(({ param }) => param.value),
                         }
                         await sleep(800)
-                        const after = { states: [a.state, b.state], running: window.__running.size }
+                        const after = { states: [a.state, b.state], running: window.__running.size + [a, b].filter((sound) => sound.audioElement !== null && !sound.audioElement.paused).length }
                         await p.disconnect()
                         return { middle, after }
                     }, [mode, watchAudio.toString()])
@@ -102,7 +103,7 @@ for (const browserName of browserNames()) {
                         const before = snap(a)
                         await p.play({ whichSound: 'a', fade: 1000 })
                         await sleep(800)
-                        const result = { states: [a.state, b.state], running: window.__running.size, before, after: snap(a), back: window.__curves.slice(2).map(({ from, to, start, end }) => [from, to, end - start].map((value) => Math.round(value * 10) / 10 + 0)) }
+                        const result = { states: [a.state, b.state], running: window.__running.size + [a, b].filter((sound) => sound.audioElement !== null && !sound.audioElement.paused).length, before, after: snap(a), back: window.__curves.slice(2).map(({ from, to, start, end }) => [from, to, end - start].map((value) => Math.round(value * 10) / 10 + 0)) }
                         await p.disconnect()
                         return result
                     }, [mode, watchAudio.toString()])
@@ -116,6 +117,31 @@ for (const browserName of browserNames()) {
                     assert.deepEqual(errors, [])
                 })
             }
+
+            test(`audio mode: loadSound() of another sound while one plays lets it play on, the other one plays right away then [${AUDIO}]`, async () => {
+                const { result: r, errors } = await runInPlayerPage(browser, build, async () => {
+                    const { createPlayer } = await import('/player.js')
+                    const p = createPlayer({ persistVolume: false })
+                    const a = p.addSoundToQueue({ soundAttributes: { id: 'a', source: { url: wavUrl(6), codec: 'wav' } } })
+                    const b = p.addSoundToQueue({ soundAttributes: { id: 'b', source: { url: wavUrl(6), codec: 'wav' } } })
+                    await p.play()
+                    await waitPlaying(a)
+                    await p.loadSound('b')
+                    const before = snap(a)
+                    await sleep(400)
+                    const whileLoaded = { state: a.state, advanced: snap(a).t - before.t, paused: a.audioElement.paused, ownElements: a.audioElement !== b.audioElement }
+                    await p.play({ whichSound: 'b' })
+                    const result = { whileLoaded, states: [a.state, b.state] }
+                    await p.disconnect()
+                    return result
+                })
+                assert.equal(r.whileLoaded.state, PLAYING)
+                assert.ok(r.whileLoaded.advanced > 0.25, `advanced ${r.whileLoaded.advanced}`)
+                assert.equal(r.whileLoaded.paused, false)
+                assert.equal(r.whileLoaded.ownElements, true)
+                assert.deepEqual(r.states, [STOPPED, PLAYING])
+                assert.deepEqual(errors, [])
+            })
         })
     }
 }

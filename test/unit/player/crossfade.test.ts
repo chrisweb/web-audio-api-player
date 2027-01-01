@@ -288,3 +288,12 @@ test('stop({ fade }) of a paused sound stops it right away, there is nothing to 
     assert.deepEqual(curves(await t.automationOf('a')), [])
     await t.restore()
 })
+
+test('play() warms the audio elements of the mode in the same instant, within the user interaction (iOS)', async () => {
+    const t = createTestPlayer()
+    t.add('a')
+    const playing = t.player.play()
+    assert.equal(t.control.unlocks, 1)
+    await playing
+    await t.restore()
+})

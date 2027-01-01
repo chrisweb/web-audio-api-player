@@ -123,7 +123,7 @@ export function createBufferMode(graph: ChannelGraph, load: Loader): PlaybackMod
     }
 
     return {
-        preloads: true,
+        evicts: () => null,
         isLoaded: (sound) => sound.audioBuffer !== null,
         load: async (sound, signal, onProgress) => {
             if (sound.audioBuffer !== null) {

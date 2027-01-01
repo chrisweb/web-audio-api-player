@@ -39,6 +39,8 @@ export interface FakeModeControl {
     preloads: boolean
     // the sound's output node (its fades)
     output(id: SoundId): Promise<GainNode | undefined>
+    // how often the player unlocked the mode
+    unlocks: number
 }
 
 // graph: like the real modes, start() connects to the master gain (creates it on first use)
@@ -59,6 +61,7 @@ export function createFakeMode(graph: () => ChannelGraph | null = () => null): {
         nextLoadError: null,
         lazySeek: false,
         preloads: true,
+        unlocks: 0,
         output: async (id) => {
             const record = records.get(id)
             return record === undefined ? undefined : graph()?.getSoundOutput(record)
@@ -88,11 +91,19 @@ export function createFakeMode(graph: () => ChannelGraph | null = () => null): {
         end: (id) => endings.get(id)?.(),
         setPosition: (id, seconds) => { positions.set(id, seconds) },
     }
+    // without preloads: the sound that loads or loaded in the one shared element
+    let holder: SoundRecord | null = null
     const mode: PlaybackMode = {
         isLoaded: (sound) => loaded.has(sound),
         load: (sound, signal, onProgress) => {
             control.calls.push(`load ${String(sound.id)}`)
             records.set(sound.id, sound)
+            if (!control.preloads) {
+                if (holder !== null && holder !== sound) {
+                    loaded.delete(holder)
+                }
+                holder = sound
+            }
             if (control.nextLoadError !== null) {
                 const error = control.nextLoadError
                 control.nextLoadError = null
@@ -139,7 +150,7 @@ export function createFakeMode(graph: () => ChannelGraph | null = () => null): {
             }
             positions.set(sound.id, position)
         },
-        get preloads() { return control.preloads },
+        evicts: (sound) => !control.preloads && holder !== null && holder !== sound ? holder : null,
         release: (sound) => {
             control.calls.push(`release ${String(sound.id)}`)
             positions.delete(sound.id)
@@ -151,7 +162,8 @@ export function createFakeMode(graph: () => ChannelGraph | null = () => null): {
         },
         getPosition: (sound) => positions.get(sound.id) ?? sound.position,
         applySettings: (sound) => { control.calls.push(`settings ${String(sound.id)}`) },
-        unlock: () => { control.calls.push('unlock') },
+        // (counted apart: every play() unlocks too)
+        unlock: () => { control.unlocks += 1 },
         dispose: () => { control.calls.push('dispose') },
     }
     return { mode, control }
