@@ -58,6 +58,7 @@ interface PlayerOptions {
     playingProgressIntervalTime?: number;
     playNextOnEnded?: boolean;
     stopOnReset?: boolean;
+    fade?: number;
     visibilityWatch?: boolean;
     visibilityHiddenAction?: VisibilityHiddenAction;
     unlockAudioOnFirstUserInteraction?: boolean;
@@ -76,6 +77,10 @@ interface PlayerOptions {
 interface PlayOptions {
     whichSound?: WhichSound;
     playTimeOffset?: number;
+    fade?: number;
+}
+interface FadeOptions {
+    fade?: number;
 }
 interface SoundsQueueOptions {
     soundAttributes: SoundAttributes;
@@ -128,8 +133,8 @@ interface SoundView {
 }
 interface QueueControls {
     play(options?: PlayOptions): Promise<SoundView | null>;
-    pause(): Promise<SoundView | null>;
-    stop(): Promise<SoundView | null>;
+    pause(options?: FadeOptions): Promise<SoundView | null>;
+    stop(options?: FadeOptions): Promise<SoundView | null>;
     next(): Promise<SoundView | null>;
     previous(): Promise<SoundView | null>;
     first(): Promise<SoundView | null>;
@@ -144,6 +149,8 @@ interface QueueControls {
     getCurrentSound(): SoundView | null;
     setLoopQueue(loopQueue: boolean): void;
     getLoopQueue(): boolean;
+    setFade(fade: number): void;
+    getFade(): number;
 }
 type ChannelKind = typeof CHANNEL_KIND_QUEUE;
 interface ChannelBase {
@@ -169,6 +176,7 @@ interface QueueChannelOptions {
     playingProgressIntervalTime?: number;
     playNextOnEnded?: boolean;
     stopOnReset?: boolean;
+    fade?: number;
     crossOrigin?: CrossOrigin;
     addAudioElementsToDom?: boolean;
     onVolumeChange?: OnVolumeChangeCallback;
@@ -186,7 +194,7 @@ interface Player extends QueueControls {
     getChannel(name: string): Channel | null;
     getChannels(): readonly Channel[];
     removeChannel(name: string): Promise<void>;
-    stopAll(): Promise<void>;
+    stopAll(options?: FadeOptions): Promise<void>;
     setVisibilityWatch(visibilityWatch: boolean): void;
     getVisibilityWatch(): boolean;
     setVisibilityHiddenAction(action: VisibilityHiddenAction): void;
@@ -200,4 +208,4 @@ declare function createPlayer(options?: PlayerOptions): Player;
 declare function isSupported(loadPlayerMode?: PlayerMode): boolean;
 
 export { AFTER_LOADING_PLAY, AFTER_LOADING_SEEK, CHANNEL_KIND_QUEUE, DEFAULT_CHANNEL, PLAYER_MODE_AJAX, PLAYER_MODE_AUDIO, PLAYER_MODE_FETCH, PLAY_SOUND_FIRST, PLAY_SOUND_LAST, PLAY_SOUND_NEXT, PLAY_SOUND_PREVIOUS, PlayerError, SOUND_STATE_LOADING, SOUND_STATE_PAUSED, SOUND_STATE_PLAYING, SOUND_STATE_SEEKING, SOUND_STATE_STOPPED, VISIBILITY_HIDDEN_ACTION_MUTE, VISIBILITY_HIDDEN_ACTION_PAUSE, WHERE_IN_QUEUE_AT_END, WHERE_IN_QUEUE_AT_START, createPlayer, isSupported };
-export type { AfterLoadingAction, Channel, ChannelBase, ChannelKind, CrossOrigin, OnCurrentSoundChangeCallback, OnEndedCallback, OnErrorCallback, OnLoadingCallback, OnPausedCallback, OnPlayingCallback, OnQueueChangeCallback, OnResumedCallback, OnSeekingCallback, OnStartedCallback, OnStoppedCallback, OnVolumeChangeCallback, PlayOptions, Player, PlayerErrorCode, PlayerMode, PlayerOptions, QueueChannel, QueueChannelOptions, QueueControls, SoundAttributes, SoundId, SoundSource, SoundState, SoundView, SoundsQueueOptions, VisibilityHiddenAction, WhereInQueue, WhichSound };
+export type { AfterLoadingAction, Channel, ChannelBase, ChannelKind, CrossOrigin, FadeOptions, OnCurrentSoundChangeCallback, OnEndedCallback, OnErrorCallback, OnLoadingCallback, OnPausedCallback, OnPlayingCallback, OnQueueChangeCallback, OnResumedCallback, OnSeekingCallback, OnStartedCallback, OnStoppedCallback, OnVolumeChangeCallback, PlayOptions, Player, PlayerErrorCode, PlayerMode, PlayerOptions, QueueChannel, QueueChannelOptions, QueueControls, SoundAttributes, SoundId, SoundSource, SoundState, SoundView, SoundsQueueOptions, VisibilityHiddenAction, WhereInQueue, WhichSound };

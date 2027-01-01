@@ -71,6 +71,8 @@ export interface PlayerOptions {
     playNextOnEnded?: boolean
     // default true
     stopOnReset?: boolean
+    // ms, default 0: the crossfade of the default channel's play(), next(), ... without a fade option
+    fade?: number
     // default false
     visibilityWatch?: boolean
     // default VISIBILITY_HIDDEN_ACTION_PAUSE
@@ -102,6 +104,13 @@ export interface PlayOptions {
     whichSound?: WhichSound
     // seconds
     playTimeOffset?: number
+    // ms: fades in, and out the sound that played (equal power), default: the channel's fade
+    fade?: number
+}
+
+export interface FadeOptions {
+    // ms, equal power
+    fade?: number
 }
 
 export interface SoundsQueueOptions {
@@ -167,8 +176,9 @@ export interface SoundView {
 export interface QueueControls {
     // playback: resolve once the action has taken effect, reject with a PlayerError
     play(options?: PlayOptions): Promise<SoundView | null>
-    pause(): Promise<SoundView | null>
-    stop(): Promise<SoundView | null>
+    // with a fade: fades out first, the sound plays until then
+    pause(options?: FadeOptions): Promise<SoundView | null>
+    stop(options?: FadeOptions): Promise<SoundView | null>
     next(): Promise<SoundView | null>
     previous(): Promise<SoundView | null>
     first(): Promise<SoundView | null>
@@ -184,6 +194,9 @@ export interface QueueControls {
     getCurrentSound(): SoundView | null
     setLoopQueue(loopQueue: boolean): void
     getLoopQueue(): boolean
+    // ms, the crossfade of play(), next(), previous(), first() and last() without a fade option
+    setFade(fade: number): void
+    getFade(): number
 }
 
 export type ChannelKind = typeof CHANNEL_KIND_QUEUE
@@ -226,6 +239,8 @@ export interface QueueChannelOptions {
     playNextOnEnded?: boolean
     // default true
     stopOnReset?: boolean
+    // ms, default 0: the crossfade of play(), next(), ... without a fade option
+    fade?: number
     // default: the player's
     crossOrigin?: CrossOrigin
     // default false
@@ -252,7 +267,7 @@ export interface Player extends QueueControls {
     // stops its sounds and frees them, not the default channel
     removeChannel(name: string): Promise<void>
     // stops every channel
-    stopAll(): Promise<void>
+    stopAll(options?: FadeOptions): Promise<void>
     // options at runtime
     setVisibilityWatch(visibilityWatch: boolean): void
     getVisibilityWatch(): boolean

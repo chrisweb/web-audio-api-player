@@ -276,6 +276,7 @@ await player.disconnect()
 * `soundsBaseUrl`: [string] (default: '') the base url for the location of the sounds, it gets put in front of the url of every source
 * `playingProgressIntervalTime`: [number] (default: 200) the interval in milliseconds at which the player should trigger a sounds `onPlaying` callback which will tell you the playing progress in percent, this value is a minimum value because the player uses the [requestAnimationFrame](https://developer.mozilla.org/en-US/docs/Web/API/window/requestAnimationFrame) internally, meaning that if the browser is very busy it might take a bit longer than the defined interval time before the progress value is being reported, this helps to prevent that your UI uses resources that are needed more urgently somewhere else
 * `playNextOnEnded`: [boolean] (default: true) when a sound or song finishes playing should the player play the next sound that is in the queue or just stop playing
+* `fade`: [number] (default: 0) the crossfade in milliseconds of `play()`, `next()`, `previous()`, `first()` and `last()` when they don't get a fade of their own, see ["crossfade"](#crossfade)
 * `stopOnReset`: [boolean] (default: true) when the queue gets reset (`resetQueue()`) and a sound is currently being played, should the player stop it, or continue playing it as the only sound of the new queue
 * `visibilityWatch`: [boolean] (default: false) if a sound is playing and the page gets hidden (the browser tab goes to the background, the phone gets locked), the sound gets paused or muted (depending on `visibilityHiddenAction`), and played or unmuted again when the page becomes visible, uses the [Page Visibility API](https://developer.mozilla.org/en-US/docs/Web/API/Page_Visibility_API). When your app plays, pauses, stops, mutes or unmutes while the page is hidden, the player doesn't undo that when the page shows again
 * `visibilityHiddenAction`: (default: `VISIBILITY_HIDDEN_ACTION_PAUSE`) what happens when the page gets hidden, `VISIBILITY_HIDDEN_ACTION_PAUSE` pauses the sound, `VISIBILITY_HIDDEN_ACTION_MUTE` lets it play muted
@@ -323,15 +324,17 @@ when a newer call takes over before an older one has finished (a `next()` while 
 
 * `isSupported(loadPlayerMode?)` (a function you import, not a player function) is false where `createPlayer()` would throw a `not_supported` error (no Web Audio API, no audio element in audio mode, no fetch in fetch mode) and where there is no browser at all (server side rendering), `loadPlayerMode` is `PLAYER_MODE_AUDIO` by default; with your own `audioContext` a player works without the Web Audio check
 
-* `play(playOptions?)` **starts playback** of a sound, resolves with the sound once it really plays (null when the queue is empty), the play options are both optional:
+* `play(playOptions?)` **starts playback** of a sound, resolves with the sound once it really plays (null when the queue is empty), the play options are all optional:
   * `whichSound`: the id of a sound in the queue, or one of the constants `PLAY_SOUND_NEXT`, `PLAY_SOUND_PREVIOUS`, `PLAY_SOUND_FIRST`, `PLAY_SOUND_LAST` (by default the current sound)
   * `playTimeOffset`: the time at which you want the sound to start (in seconds), usually the song would start at zero, or where it got paused, but if you set this it will start at playTimeOffset
+  * `fade`: a [crossfade](#crossfade) in milliseconds: the sound fades in and the one that played fades out (by default the channel's fade, 0: no fade)
 
 > [!NOTE]  
 > the playTimeOffset (if set) will always get honored, so if you want to resume after a pause don't set the playTimeOffset, if playTimeOffset is set the song will start at the specified position, if no playTimeOffset is set the player will use the songs position, which is 0 for a song that gets played for the first time or a value > 0 for a song that was paused
 
-* `pause()` **pauses playback**, resolves with the current sound
-* `stop()` **stops playback**, resolves with the current sound
+* `pause(options?)` **pauses playback**, resolves with the current sound; `pause({ fade: 1500 })` fades out first (the sound plays until the fade ended)
+* `stop(options?)` **stops playback**, resolves with the current sound; `stop({ fade: 1500 })` fades out first
+* `setFade(fade)` and `getFade()` change and read the `fade` option: the crossfade (ms) of `play()`, `next()`, `previous()`, `first()` and `last()` without a fade of their own
 * `next()` plays the **next** sound of the queue, resolves with that sound (null at the end of the queue, unless `loopQueue` is on)
 * `previous()` plays the **previous** sound of the queue, resolves with that sound (null at the start of the queue, unless `loopQueue` is on)
 * `first()` plays the **first** sound of the queue, resolves with that sound
@@ -369,7 +372,7 @@ player.addSoundToQueue({ soundAttributes: mySoundAttributes })
 * `getChannel(name?)` returns the channel with that name, or `null`; without a name: the default channel, the one the player's queue functions use
 * `getChannels()` returns every channel, the default channel first, in the order they were added
 * `removeChannel(name)` stops the sounds of a channel and frees them, its functions throw a `disconnected` error afterwards, the default channel can't be removed
-* `stopAll()` stops every channel
+* `stopAll(options?)` stops every channel, `stopAll({ fade: 1500 })` fades them out first
 * `disconnect()` stops the player, removes every listener it added to the page and frees its resources, call it when you don't need the player anymore (in react: when the component unmounts), calling it again does nothing; afterwards the functions that act (`play()`, `setVolume()`, `addSoundToQueue()`, ...) reject or throw a `disconnected` error, the getters (`getQueue()`, `getVolume()`, ...) keep answering
 
 ### channels
@@ -402,6 +405,28 @@ A queue channel (its `kind` is `CHANNEL_KIND_QUEUE`) has the queue and playback 
 * `isPlaying()` true while a sound of the channel plays
 
 The options of `addQueueChannel()` (the `QueueChannelOptions` type): `name` (required, unique, not `DEFAULT_CHANNEL`), `loadPlayerMode`, `volume`, `loopQueue`, `soundsBaseUrl` (default: the player's), `playingProgressIntervalTime`, `playNextOnEnded`, `stopOnReset`, `crossOrigin` (default: the player's), `addAudioElementsToDom`, and the callbacks `onVolumeChange`, `onCurrentSoundChange` and `onQueueChange` of the channel. The `Channel` type is any channel. Errors of every channel go to the player's `onError`, the visibility watch pauses (or mutes) every channel and plays each one again, and the audio context gets suspended only when no channel plays anymore.
+
+### crossfade
+
+When a channel switches to another sound with a fade, both play for a moment: the new sound fades in while the one that played fades out, with equal power curves (the loudness doesn't dip in the middle). At the end of the fade the old sound stops.
+
+```ts
+// 1.5 seconds for every switch of the queue (next(), previous(), play() of another sound)
+const player = createPlayer({ fade: 1500 })
+// or only this once
+await player.play({ whichSound: 'forest', fade: 3000 })
+// the music fades out, then pauses
+await player.pause({ fade: 1500 })
+```
+
+* nothing plays: the sound fades in from silence
+* the sound that already plays: nothing changes
+* going back to the sound that fades out turns both fades around from where they are: no jump, no restart
+* a `play()` during `pause({ fade })` or `stop({ fade })` fades the sound in again, it doesn't pause
+* the last call wins, also while the new sound still loads (the old one plays on until the new one starts)
+* the next sound that plays on its own at the end of a sound (`playNextOnEnded`) doesn't fade
+
+In `PLAYER_MODE_AUDIO` the two sounds play in two audio elements, in ajax and fetch mode both are decoded (a crossfade to a sound that isn't loaded yet starts once it is).
 
 ### sound attributes
 

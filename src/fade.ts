@@ -1,6 +1,16 @@
+import { PlayerError } from './errors.ts'
 import type { Environment } from './environment.ts'
 
-// points of a fade curve per second
+// a fade option: milliseconds from 0
+export function assertFade(fade: number): number {
+    if (!Number.isFinite(fade) || fade < 0) {
+        throw new PlayerError('invalid_argument', `a fade is a number of milliseconds from 0, got ${String(fade)}`)
+    }
+    return fade
+}
+
+// points of a fade per second: linear ramps between them (Firefox refuses new events while a
+// setValueCurveAtTime curve runs, whatever gets cancelled, so a curve could never turn around)
 const POINTS_PER_SECOND = 50
 
 // the gains of an equal-power fade between two gains (0 to 1): the gain is sin(angle), the
@@ -61,8 +71,8 @@ export function createFade(param: AudioParam, now: () => number, environment: Pi
     return {
         to: (target, duration) => {
             const current = value()
-            stop()
             const time = now()
+            stop()
             const from = Math.asin(current)
             const to = Math.asin(target)
             const seconds = duration / 1000 * Math.abs(to - from) / (Math.PI / 2)
@@ -72,9 +82,11 @@ export function createFade(param: AudioParam, now: () => number, environment: Pi
                 gain = target
                 return Promise.resolve(true)
             }
-            // the curve starts at the current gain: no setValueAtTime at the same time (Chrome
-            // refuses a curve that overlaps another event)
-            param.setValueCurveAtTime(equalPowerCurve(current, target, Math.max(2, Math.ceil(seconds * POINTS_PER_SECOND))), time, seconds)
+            param.setValueAtTime(current, time)
+            const curve = equalPowerCurve(current, target, Math.max(2, Math.ceil(seconds * POINTS_PER_SECOND)))
+            for (let index = 1; index < curve.length; index++) {
+                param.linearRampToValueAtTime(curve[index] as number, time + seconds * index / (curve.length - 1))
+            }
             return new Promise<boolean>((resolve) => {
                 // (a newer to() or cancel() clears it)
                 const timer = environment.setTimeout(() => {

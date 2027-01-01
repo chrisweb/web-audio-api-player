@@ -46,6 +46,7 @@ import type {
     QueueChannel,
     QueueChannelOptions,
     QueueControls,
+    FadeOptions,
 } from '../../dist/index.js'
 
 const modes: PlayerMode[] = [PLAYER_MODE_AUDIO, PLAYER_MODE_AJAX, PLAYER_MODE_FETCH]
@@ -107,10 +108,15 @@ export async function useChannels(): Promise<unknown[]> {
     const volume: number = await ambient.setVolume(40)
     await ambient.mute()
     const playing: boolean = base.isPlaying() || ambient.isMuted()
-    await controls.play()
-    await player.stopAll()
+    await controls.play({ whichSound: 'rain', fade: 1500 })
+    const fadeOptions: FadeOptions = { fade: 1500 }
+    await ambient.pause(fadeOptions)
+    await ambient.stop({ fade: 500 })
+    ambient.setFade(1000)
+    const fade: number = ambient.getFade() + player.getFade()
+    await player.stopAll(fadeOptions)
     await player.removeChannel('ambient')
-    return [main.name, named, all, isQueue, rain, volume, playing, ambient.getVolume()]
+    return [main.name, named, all, isQueue, rain, volume, playing, ambient.getVolume(), fade]
 }
 
 export async function useEverything(): Promise<unknown[]> {

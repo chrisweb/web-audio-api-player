@@ -1,0 +1,121 @@
+import { describe, test, before, after, afterEach } from 'node:test'
+import assert from 'node:assert/strict'
+import { BUILDS, browserNames, launch, runInPlayerPage, closePages } from './helpers/browser.js'
+
+const PLAYING = 'sound_state_playing'
+const STOPPED = 'sound_state_stopped'
+const AJAX = 'player_mode_ajax'
+const FETCH = 'player_mode_fetch'
+
+// runs in the page before the player: the buffer sources that play, the curves that get scheduled
+function watchAudio() {
+    window.__running = new Set()
+    const start = AudioBufferSourceNode.prototype.start
+    AudioBufferSourceNode.prototype.start = function (...args) {
+        // not the one sample of silence of resume()
+        if (this.buffer?.length !== 1) {
+            window.__running.add(this)
+            this.addEventListener('ended', () => window.__running.delete(this))
+        }
+        return start.apply(this, args)
+    }
+    // a fade: a setValueAtTime, then linear ramps on the same param
+    window.__curves = []
+    const open = new Map()
+    const setValueAtTime = AudioParam.prototype.setValueAtTime
+    AudioParam.prototype.setValueAtTime = function (value, time) {
+        open.set(this, { param: this, from: value, to: value, start: time, end: time, ramped: false })
+        return setValueAtTime.call(this, value, time)
+    }
+    const linearRampToValueAtTime = AudioParam.prototype.linearRampToValueAtTime
+    AudioParam.prototype.linearRampToValueAtTime = function (value, time) {
+        const entry = open.get(this)
+        if (entry !== undefined) {
+            entry.to = value
+            entry.end = time
+            if (!entry.ramped) {
+                entry.ramped = true
+                window.__curves.push(entry)
+            }
+        }
+        return linearRampToValueAtTime.call(this, value, time)
+    }
+}
+
+for (const browserName of browserNames()) {
+    for (const build of BUILDS) {
+        describe(`${browserName}, ${build}`, () => {
+            let browser
+            before(async () => { browser = await launch(browserName) })
+            afterEach(closePages)
+            after(async () => { await browser.close() })
+
+            for (const mode of [AJAX, FETCH]) {
+                test(`a crossfade plays both sounds with equal power gains, then stops the old one [${mode}]`, async () => {
+                    const { result: r, errors } = await runInPlayerPage(browser, build, async ([mode, watch]) => {
+                        new Function(`(${watch})()`)()
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
+                        const a = p.addSoundToQueue({ soundAttributes: { id: 'a', source: { url: wavUrl(6), codec: 'wav' } } })
+                        const b = p.addSoundToQueue({ soundAttributes: { id: 'b', source: { url: wavUrl(6), codec: 'wav' } } })
+                        await p.loadSound('b')
+                        await p.play()
+                        await waitPlaying(a)
+                        await p.play({ whichSound: 'b', fade: 1000 })
+                        await sleep(500)
+                        const middle = {
+                            states: [a.state, b.state],
+                            running: window.__running.size,
+                            curves: window.__curves.map(({ from, to, start, end }) => [from, to, end - start].map((value) => Math.round(value * 100) / 100 + 0)),
+                            gains: window.__curves.map(({ param }) => param.value),
+                        }
+                        await sleep(800)
+                        const after = { states: [a.state, b.state], running: window.__running.size }
+                        await p.disconnect()
+                        return { middle, after }
+                    }, [mode, watchAudio.toString()])
+                    assert.deepEqual(r.middle.states, [PLAYING, PLAYING])
+                    assert.equal(r.middle.running, 2)
+                    // b fades in, a fades out, over the whole second
+                    assert.deepEqual(r.middle.curves.sort(), [[0, 1, 1], [1, 0, 1]])
+                    // halfway on an equal power curve: sin(45°) each
+                    for (const gain of r.middle.gains) {
+                        assert.ok(Math.abs(gain - Math.SQRT1_2) < 0.15, `gain ${gain}`)
+                    }
+                    assert.deepEqual(r.after.states, [STOPPED, PLAYING])
+                    assert.equal(r.after.running, 1)
+                    assert.deepEqual(errors, [])
+                })
+
+                test(`going back halfway through a crossfade keeps the first sound playing from where it is [${mode}]`, async () => {
+                    const { result: r, errors } = await runInPlayerPage(browser, build, async ([mode, watch]) => {
+                        new Function(`(${watch})()`)()
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
+                        const a = p.addSoundToQueue({ soundAttributes: { id: 'a', source: { url: wavUrl(6), codec: 'wav' } } })
+                        const b = p.addSoundToQueue({ soundAttributes: { id: 'b', source: { url: wavUrl(6), codec: 'wav' } } })
+                        await p.loadSound('b')
+                        await p.play()
+                        await waitPlaying(a)
+                        await p.play({ whichSound: 'b', fade: 1000 })
+                        await sleep(500)
+                        const before = snap(a)
+                        await p.play({ whichSound: 'a', fade: 1000 })
+                        await sleep(800)
+                        const result = { states: [a.state, b.state], running: window.__running.size, before, after: snap(a), back: window.__curves.slice(2).map(({ from, to, start, end }) => [from, to, end - start].map((value) => Math.round(value * 10) / 10 + 0)) }
+                        await p.disconnect()
+                        return result
+                    }, [mode, watchAudio.toString()])
+                    assert.deepEqual(r.states, [PLAYING, STOPPED])
+                    assert.equal(r.running, 1)
+                    // no restart: a moved on by the 0.8 s
+                    assert.ok(r.after.t > r.before.t + 0.6, `${r.before.t} → ${r.after.t}`)
+                    assert.ok(Math.abs(r.after.real - r.after.t) < 0.3, `real ${r.after.real}, reported ${r.after.t}`)
+                    // both turned around from about halfway (0.7), in about half the time
+                    assert.deepEqual(r.back.sort(), [[0.7, 0, 0.5], [0.7, 1, 0.5]])
+                    assert.deepEqual(errors, [])
+                })
+            }
+        })
+    }
+}

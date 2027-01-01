@@ -12,7 +12,7 @@ function setup(initial = 0) {
         value: initial,
         cancelScheduledValues: (time: number) => { calls.push(['cancel', time]) },
         setValueAtTime: (value: number, time: number) => { calls.push(['set', value, time]) },
-        setValueCurveAtTime: (curve: Float32Array, time: number, duration: number) => { calls.push(['curve', [...curve], time, duration]) },
+        linearRampToValueAtTime: (value: number, time: number) => { calls.push(['ramp', value, time]) },
     }
     let time = 0
     let nextId = 1
@@ -60,18 +60,23 @@ test('equalPowerCurve(0, 1) follows sin, (1, 0) follows cos, the two together ke
     near(rest[2] as number, 1)
 })
 
-test('to() schedules the curve from the current gain, resolves true once reached, value() follows the curve', async () => {
+// the ramps scheduled since the last setValueAtTime: [gain, time]
+const ramps = (calls: unknown[][]) => {
+    const start = calls.map((call) => call[0]).lastIndexOf('set')
+    return calls.slice(start + 1).filter((call) => call[0] === 'ramp').map((call) => [call[1] as number, call[2] as number])
+}
+
+test('to() schedules linear ramps along the curve from the current gain, resolves true once reached, value() follows the curve', async () => {
     const t = setup(0)
     const done = t.fade.to(1, 1000)
-    const [cancel, curve] = t.calls as [unknown[], unknown[]]
-    assert.deepEqual(cancel, ['cancel', 0])
-    assert.equal(curve[0], 'curve')
-    near((curve[1] as number[])[0] as number, 0)
-    near(last(curve[1] as number[]), 1)
-    assert.equal(curve[2], 0)
-    near(curve[3] as number, 1)
-    // about 50 points per second
-    assert.ok((curve[1] as number[]).length >= 50)
+    assert.deepEqual(t.calls.slice(0, 2), [['cancel', 0], ['set', 0, 0]])
+    const points = ramps(t.calls)
+    // about 50 points per second, on the sin path
+    assert.equal(points.length, 49)
+    for (const [gain, time] of points) {
+        near(gain, Math.sin(time * Math.PI / 2), `${gain} at ${time}`)
+    }
+    near(last(points)[1], 1)
     await t.advance(0.5)
     near(t.fade.value(), Math.sin(Math.PI / 4))
     await t.advance(0.5)
@@ -86,10 +91,14 @@ test('a fade turned around halfway starts from the current gain and takes half t
     const back = t.fade.to(0, 1000)
     // the newer to() takes over
     assert.equal(await first, false)
-    const curve = last(t.calls)
-    near((curve[1] as number[])[0] as number, Math.sin(Math.PI / 4))
-    assert.equal(curve[2], 0.5)
-    near(curve[3] as number, 0.5)
+    const set = t.calls.filter((call) => call[0] === 'set').pop() as unknown[]
+    near(set[1] as number, Math.sin(Math.PI / 4))
+    assert.equal(set[2], 0.5)
+    // half the time back, on the same path
+    const points = ramps(t.calls)
+    near(last(points)[0], 0)
+    near(last(points)[1], 1)
+    near(points[0]?.[0] as number, Math.sin(Math.PI / 4 - (Math.PI / 4) / (points.length)))
     await t.advance(0.25)
     near(t.fade.value(), Math.sin(Math.PI / 8))
     await t.advance(0.25)

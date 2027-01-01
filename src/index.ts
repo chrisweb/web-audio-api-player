@@ -32,6 +32,7 @@ export type {
     ChannelKind,
     QueueChannel,
     QueueChannelOptions,
+    FadeOptions,
     PlayOptions,
     SoundsQueueOptions,
     SoundSource,

@@ -37,6 +37,8 @@ export interface FakeModeControl {
     lazySeek: boolean
     // false: like the audio element mode, one shared element plays every sound
     preloads: boolean
+    // the sound's output node (its fades)
+    output(id: SoundId): Promise<GainNode | undefined>
 }
 
 // graph: like the real modes, start() connects to the master gain (creates it on first use)
@@ -57,6 +59,10 @@ export function createFakeMode(graph: () => ChannelGraph | null = () => null): {
         nextLoadError: null,
         lazySeek: false,
         preloads: true,
+        output: async (id) => {
+            const record = records.get(id)
+            return record === undefined ? undefined : graph()?.getSoundOutput(record)
+        },
         finishLoad: (id) => {
             const record = records.get(id) as SoundRecord
             loaded.add(record)
@@ -167,9 +173,33 @@ export async function cleanupPlayers(): Promise<void> {
     }
 }
 
+// what got scheduled on the gain of every gain node a context created: [method, ...arguments]
+export type Automation = unknown[][]
+
+function watchAutomation(context: AudioContext, automations: Map<GainNode, Automation>): AudioContext {
+    const createGain = context.createGain.bind(context)
+    context.createGain = () => {
+        const node = createGain()
+        const calls: Automation = []
+        automations.set(node, calls)
+        const param = node.gain
+        for (const method of ['setValueAtTime', 'linearRampToValueAtTime', 'cancelScheduledValues', 'setTargetAtTime'] as const) {
+            const original = (param[method] as (...args: unknown[]) => unknown).bind(param)
+            Object.assign(param, { [method]: (...args: unknown[]) => {
+                calls.push([method, ...args.map((arg) => arg instanceof Float32Array ? [...arg] : arg)])
+                return original(...args)
+            } })
+        }
+        return node
+    }
+    return context
+}
+
 export function createTestPlayer(options: PlayerOptions = {}, browserOptions: InstallBrowserOptions = {}, changeEnvironment: (environment: Environment) => Environment = (environment) => environment) {
     const browser = installBrowser(browserOptions)
-    const environment = changeEnvironment(browserEnvironment(browser.globals))
+    const automations = new Map<GainNode, Automation>()
+    const browserOwn = browserEnvironment(browser.globals)
+    const environment = changeEnvironment({ ...browserOwn, createAudioContext: () => watchAutomation(browserOwn.createAudioContext(), automations) })
     // every channel gets its own fake mode: the channel's name leads to its control
     const controls = new Map<string, FakeModeControl>()
     const modeCalls: { name: string, loadPlayerMode: PlayerMode }[] = []
@@ -186,6 +216,11 @@ export function createTestPlayer(options: PlayerOptions = {}, browserOptions: In
         control: controls.get(DEFAULT_CHANNEL) as FakeModeControl,
         controlOf: (name: string) => controls.get(name) as FakeModeControl,
         mode: { calls: modeCalls },
+        // what got scheduled on a sound's output gain (its fades), in the default channel or another
+        automationOf: async (id: SoundId, channel: string = DEFAULT_CHANNEL): Promise<Automation> => {
+            const output = await controls.get(channel)?.output(id)
+            return output === undefined ? [] : automations.get(output) ?? []
+        },
         browser,
         environment,
         add: (id: SoundId, extra: Record<string, unknown> = {}) => player.addSoundToQueue({ soundAttributes: { id, source: { url: `${String(id)}.mp3`, codec: 'mp3' }, ...extra } }),

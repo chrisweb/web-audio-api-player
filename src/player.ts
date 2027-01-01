@@ -10,6 +10,7 @@ import { createAudioGraph } from './audio-graph.ts'
 import { readInitialVolume, storeVolume, assertVolume, volumeToGain } from './volume.ts'
 import { attachUnlockListeners } from './unlock.ts'
 import { createSilentMode } from './silent-mode.ts'
+import { assertFade } from './fade.ts'
 import { createQueueChannel } from './channels/queue-channel.ts'
 import { watchVisibility } from './visibility.ts'
 import { createAudioElementMode } from './modes/audio-element.ts'
@@ -23,6 +24,7 @@ import type { ChannelContext } from './channels/types.ts'
 import type { QueueChannelInternal } from './channels/queue-channel.ts'
 import type {
     Channel,
+    FadeOptions,
     Player,
     PlayerOptions,
     QueueChannel,
@@ -39,6 +41,7 @@ interface ResolvedOptions {
     playingProgressIntervalTime: number
     playNextOnEnded: boolean
     stopOnReset: boolean
+    fade: number
     visibilityWatch: boolean
     visibilityHiddenAction: VisibilityHiddenAction
     unlockAudioOnFirstUserInteraction: boolean
@@ -57,6 +60,7 @@ const DEFAULT_OPTIONS: ResolvedOptions = {
     playingProgressIntervalTime: 200,
     playNextOnEnded: true,
     stopOnReset: true,
+    fade: 0,
     visibilityWatch: false,
     visibilityHiddenAction: VISIBILITY_HIDDEN_ACTION_PAUSE,
     unlockAudioOnFirstUserInteraction: false,
@@ -131,6 +135,7 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
 
     const options = playerOptionsOf(userOptions)
     assertVolume(options.volume)
+    assertFade(options.fade)
     const reason = unsupported(environment, options.loadPlayerMode, userOptions.audioContext !== undefined)
     if (reason !== null) {
         throw new PlayerError('not_supported', reason)
@@ -207,6 +212,7 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
             playingProgressIntervalTime: channelOptions.playingProgressIntervalTime ?? DEFAULT_OPTIONS.playingProgressIntervalTime,
             playNextOnEnded: channelOptions.playNextOnEnded ?? true,
             stopOnReset: channelOptions.stopOnReset ?? true,
+            fade: channelOptions.fade ?? 0,
             volumeTransitionTime: options.volumeTransitionTime,
             onVolumeChange: channelOptions.onVolumeChange,
             onCurrentSoundChange: channelOptions.onCurrentSoundChange,
@@ -225,6 +231,7 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         playingProgressIntervalTime: options.playingProgressIntervalTime,
         playNextOnEnded: options.playNextOnEnded,
         stopOnReset: options.stopOnReset,
+        fade: options.fade,
         addAudioElementsToDom: options.addAudioElementsToDom,
         onCurrentSoundChange: userOptions.onCurrentSoundChange,
         onQueueChange: userOptions.onQueueChange,
@@ -239,6 +246,9 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         }
         if (channelOptions.volume !== undefined) {
             assertVolume(channelOptions.volume)
+        }
+        if (channelOptions.fade !== undefined) {
+            assertFade(channelOptions.fade)
         }
         const reasonForChannel = unsupported(environment, channelOptions.loadPlayerMode ?? PLAYER_MODE_AUDIO, true)
         if (reasonForChannel !== null) {
@@ -258,9 +268,9 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         await context.freezeWhenIdle()
     }
 
-    async function stopAll(): Promise<void> {
+    async function stopAll(fadeOptions?: FadeOptions): Promise<void> {
         ensureConnected()
-        await Promise.all(channels.map((channel) => channel.channel.stop()))
+        await Promise.all(channels.map((channel) => channel.channel.stop(fadeOptions)))
     }
 
     // ---- the master volume
@@ -389,6 +399,8 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
         isMuted: () => muted,
         setLoopQueue: main.setLoopQueue,
         getLoopQueue: main.getLoopQueue,
+        setFade: main.setFade,
+        getFade: main.getFade,
         addQueueChannel,
         getChannel: ((name?: string): Channel | null => name === undefined ? main : channels.find((channel) => channel.channel.name === name)?.channel ?? null) as Player['getChannel'],
         getChannels: () => Object.freeze(channels.map((channel) => channel.channel)),
