@@ -43,6 +43,8 @@ async function setup(modeOptions: { addAudioElementsToDom?: boolean, crossOrigin
     let duration = Number.NaN
     let buffered: [number, number][] = []
     const loads: string[] = []
+    // every position the mode set on an element (a seek)
+    const seeks: number[] = []
     const createAudioElement = environment.createAudioElement
     const testEnvironment = {
         ...environment,
@@ -56,7 +58,13 @@ async function setup(modeOptions: { addAudioElementsToDom?: boolean, crossOrigin
             Object.defineProperty(created, 'duration', { get: () => duration })
             Object.defineProperty(created, 'buffered', { get: () => ({ length: buffered.length, start: (i: number) => buffered[i]?.[0], end: (i: number) => buffered[i]?.[1] }) })
             let currentTime = 0
-            Object.defineProperty(created, 'currentTime', { get: () => currentTime, set: (value: number) => { currentTime = value } })
+            Object.defineProperty(created, 'currentTime', {
+                get: () => currentTime,
+                set: (value: number) => {
+                    seeks.push(value)
+                    currentTime = value
+                },
+            })
             elements.push(created)
             element ??= created
             return created
@@ -64,7 +72,7 @@ async function setup(modeOptions: { addAudioElementsToDom?: boolean, crossOrigin
     }
     const mode = createAudioElementMode(createChannelGraph(graph, { gain: 1, volumeTransitionTime: 100 }), testEnvironment, { addAudioElementsToDom: modeOptions.addAudioElementsToDom ?? false, crossOrigin: modeOptions.crossOrigin ?? 'anonymous', elementId: 'web-audio-api-player' })
     return {
-        mode, graph, browser, connections, loads, elements,
+        mode, graph, browser, connections, loads, elements, seeks,
         get element() { return element as HTMLAudioElement },
         get sourceNode() { return sourceNode },
         fire: (type: string) => element?.dispatchEvent(new browser.window.Event(type) as unknown as Event),
@@ -515,5 +523,33 @@ test('whenAudible() gives up after a moment when currentTime never moves, and re
     const stoppedAt = Date.now()
     await stopping
     assert.ok(Date.now() - stoppedAt < 50)
+    await t.restore()
+})
+
+test('a resume after pause() plays on where the element stopped, without a seek (iOS reports the position a moment late: a seek back to it played the first milliseconds twice); a seek while paused or a stop still moves it', async () => {
+    const t = await setup()
+    const sound = await loaded(t, 'a')
+    await t.mode.start(sound, 0, () => {})
+    t.element.currentTime = 5
+    t.seeks.length = 0
+    const paused = t.mode.pause(sound)
+    assert.equal(paused, 5)
+    // the player starts it again from the position pause() gave it
+    assert.equal(await t.mode.start(sound, paused, () => {}), true)
+    assert.deepEqual(t.seeks, [])
+    // a seek while paused: the new position
+    t.mode.pause(sound)
+    assert.equal(await t.mode.start(sound, 7, () => {}), true)
+    assert.deepEqual(t.seeks, [7])
+    // a seek while playing moves it, the next resume doesn't seek again
+    await t.mode.seek(sound, 8)
+    assert.deepEqual(t.seeks, [7, 8])
+    const again = t.mode.pause(sound)
+    await t.mode.start(sound, again, () => {})
+    assert.deepEqual(t.seeks, [7, 8])
+    // after a stop it starts over
+    t.mode.stop(sound)
+    await t.mode.start(sound, 0, () => {})
+    assert.deepEqual(t.seeks, [7, 8, 0])
     await t.restore()
 })
