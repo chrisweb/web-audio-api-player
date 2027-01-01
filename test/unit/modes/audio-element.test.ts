@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createAudioElementMode } from '../../../src/modes/audio-element.ts'
-import { createAudioGraph } from '../../../src/audio-graph.ts'
+import { createAudioGraph, createChannelGraph } from '../../../src/audio-graph.ts'
 import { browserEnvironment } from '../../../src/environment.ts'
 import { createSoundRecord } from '../../../src/sound.ts'
 import type { SoundAttributes } from '../../../src/types.ts'
@@ -56,7 +56,7 @@ async function setup(modeOptions: { addAudioElementsToDom?: boolean, crossOrigin
             return created
         },
     }
-    const mode = createAudioElementMode(graph, testEnvironment, { addAudioElementsToDom: modeOptions.addAudioElementsToDom ?? false, crossOrigin: modeOptions.crossOrigin ?? 'anonymous' })
+    const mode = createAudioElementMode(createChannelGraph(graph, { gain: 1, volumeTransitionTime: 100 }), testEnvironment, { addAudioElementsToDom: modeOptions.addAudioElementsToDom ?? false, crossOrigin: modeOptions.crossOrigin ?? 'anonymous' })
     return {
         mode, graph, browser, connections, loads,
         get element() { return element as HTMLAudioElement },
@@ -159,7 +159,8 @@ test('start connects the shared source to the sound, positions, pause', async ()
     const t = await setup()
     const sound = await loaded(t, 'a', { loop: true, gain: 0.5 })
     assert.equal(await t.mode.start(sound, 3, () => {}), true)
-    assert.deepEqual(t.connections, ['connect gain1'])
+    // gain0: the master, gain1: the channel, gain2: the sound's output, gain3: the sound's gain
+    assert.deepEqual(t.connections, ['connect gain3'])
     assert.equal(t.element.currentTime, 3)
     assert.equal(t.element.loop, true)
     t.element.currentTime = 4.25
@@ -234,7 +235,8 @@ test('switching sounds only removes the connection to the previous sound', async
     const second = await loaded(t, 'b')
     await t.mode.start(second, 0, () => {})
     await t.mode.start(second, 1, () => {})
-    assert.deepEqual(t.connections, ['connect gain1', 'disconnect gain1', 'connect gain2'])
+    // (each sound: its output, then its gain)
+    assert.deepEqual(t.connections, ['connect gain3', 'disconnect gain3', 'connect gain5'])
     await t.restore()
 })
 
@@ -319,12 +321,13 @@ test('release() stops a sound, disconnects and forgets its gain node, and the el
     t.fire('ended')
     assert.equal(endings, 0)
     assert.equal(t.mode.isLoaded(sound), false)
-    assert.deepEqual(t.connections, ['connect gain1', 'disconnect gain1', 'gain1 disconnected'])
+    // its gain and its output get disconnected
+    assert.deepEqual(t.connections, ['connect gain3', 'disconnect gain3', 'gain3 disconnected', 'gain2 disconnected'])
     // a sound the mode doesn't know
     t.mode.release(t.sound('b'))
     // the same sound again: a new gain node
     const again = await loaded(t, 'a')
     await t.mode.start(again, 0, () => {})
-    assert.equal(t.connections[t.connections.length - 1], 'connect gain2')
+    assert.equal(t.connections[t.connections.length - 1], 'connect gain5')
     await t.restore()
 })

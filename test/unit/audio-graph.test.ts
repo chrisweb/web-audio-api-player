@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { AudioContext as MockAudioContext } from 'standardized-audio-context-mock'
-import { createAudioGraph } from '../../src/audio-graph.ts'
+import { createAudioGraph, createChannelGraph } from '../../src/audio-graph.ts'
 import { browserEnvironment } from '../../src/environment.ts'
 import { installBrowser } from './helpers/browser.ts'
 
@@ -248,5 +248,93 @@ test('freeze() never suspends an injected context: the app may play its own soun
     assert.equal(injected.state, 'running')
     await graph.dispose()
     assert.equal(injected.state, 'running')
+    await browser.restore()
+})
+
+// the gain nodes a context created, with the nodes each one got connected to and whether it got disconnected
+function watchGains(context: AudioContext): { node: GainNode, connectedTo: unknown[], disconnected: boolean, ramps: number[] }[] {
+    const gains: { node: GainNode, connectedTo: unknown[], disconnected: boolean, ramps: number[] }[] = []
+    const createGain = context.createGain.bind(context)
+    context.createGain = () => {
+        const node = createGain()
+        const entry = { node, connectedTo: [] as unknown[], disconnected: false, ramps: [] as number[] }
+        const connect = node.connect.bind(node) as (destination: AudioNode) => AudioNode
+        node.connect = ((destination: AudioNode) => {
+            entry.connectedTo.push(destination)
+            return connect(destination)
+        }) as typeof node.connect
+        const disconnect = node.disconnect.bind(node) as () => void
+        node.disconnect = (() => {
+            entry.disconnected = true
+            disconnect()
+        }) as typeof node.disconnect
+        const setTargetAtTime = node.gain.setTargetAtTime.bind(node.gain)
+        node.gain.setTargetAtTime = (target: number, startTime: number, timeConstant: number) => {
+            entry.ramps.push(target)
+            return setTargetAtTime(target, startTime, timeConstant)
+        }
+        gains.push(entry)
+        return node
+    }
+    return gains
+}
+
+test('a channel graph connects every sound output to its channel gain, and the channel gain to the master gain, created on first use', async () => {
+    const browser = installBrowser()
+    const context = new MockAudioContext() as unknown as AudioContext
+    const gains = watchGains(context)
+    const graph = createAudioGraph(browserEnvironment(browser.globals), { ...options, audioContext: context })
+    const master = await graph.getMasterGain()
+    const channel = createChannelGraph(graph, { gain: 0.5, volumeTransitionTime: 100 })
+    // nothing before the first sound
+    assert.equal(gains.length, 1)
+    const a = {}
+    const b = {}
+    const [outputA, sameA] = await Promise.all([channel.getSoundOutput(a), channel.getSoundOutput(a)])
+    assert.equal(outputA, sameA)
+    const outputB = await channel.getSoundOutput(b)
+    assert.notEqual(outputA, outputB)
+    const entryOf = (node: GainNode) => gains.find((entry) => entry.node === node)
+    const channelGain = entryOf(outputA)?.connectedTo[0] as GainNode
+    assert.notEqual(channelGain, master)
+    assert.deepEqual(entryOf(outputB)?.connectedTo, [channelGain])
+    assert.deepEqual(entryOf(channelGain)?.connectedTo, [master])
+    assert.equal(channelGain.gain.value, 0.5)
+    assert.equal(outputA.gain.value, 1)
+    // one channel gain, one output per sound
+    assert.equal(gains.length, 4)
+    channel.releaseSoundOutput(a)
+    assert.equal(entryOf(outputA)?.disconnected, true)
+    assert.notEqual(await channel.getSoundOutput(a), outputA)
+    // a sound that has none
+    channel.releaseSoundOutput({})
+    await graph.dispose()
+    await browser.restore()
+})
+
+test('setGain() of a channel graph ramps the channel gain only, dispose() disconnects it and its outputs but keeps the context running', async () => {
+    const browser = installBrowser()
+    const context = new MockAudioContext() as unknown as AudioContext
+    const gains = watchGains(context)
+    const graph = createAudioGraph(browserEnvironment(browser.globals), { ...options, audioContext: context })
+    await graph.resume()
+    const channel = createChannelGraph(graph, { gain: 1, volumeTransitionTime: 100 })
+    // before the channel gain exists: the value it gets created with
+    await channel.setGain(0.25)
+    const output = await channel.getSoundOutput({})
+    const entryOf = (node: GainNode) => gains.find((entry) => entry.node === node)
+    const channelGain = entryOf(output)?.connectedTo[0] as GainNode
+    assert.equal(channelGain.gain.value, 0.25)
+    await channel.setGain(0.75)
+    assert.deepEqual(entryOf(channelGain)?.ramps, [0.75])
+    const master = await graph.getMasterGain()
+    assert.deepEqual(entryOf(master)?.ramps, [])
+    channel.dispose()
+    assert.equal(entryOf(channelGain)?.disconnected, true)
+    assert.equal(entryOf(output)?.disconnected, true)
+    assert.equal(context.state, 'running')
+    // a channel used again after dispose() builds new nodes
+    assert.notEqual(await channel.getSoundOutput({}), output)
+    await graph.dispose()
     await browser.restore()
 })

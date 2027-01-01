@@ -1,6 +1,6 @@
 import { PlayerError } from '../errors.ts'
 import { abortReason, throwIfAborted } from './abort.ts'
-import type { AudioGraph } from '../audio-graph.ts'
+import type { ChannelGraph } from '../audio-graph.ts'
 import type { Environment } from '../environment.ts'
 import type { SoundRecord } from '../sound.ts'
 import type { CrossOrigin } from '../types.ts'
@@ -19,7 +19,7 @@ function hasName(error: unknown, name: string): boolean {
 // PLAYER_MODE_AUDIO: streams through an audio element. One element and one
 // MediaElementAudioSourceNode serve every sound: on iOS the element has to be
 // created and unlocked during a user interaction, then it gets reused
-export function createAudioElementMode(graph: AudioGraph, environment: Pick<Environment, 'createAudioElement' | 'document'>, options: AudioElementModeOptions): PlaybackMode {
+export function createAudioElementMode(graph: ChannelGraph, environment: Pick<Environment, 'createAudioElement' | 'document'>, options: AudioElementModeOptions): PlaybackMode {
 
     let element: HTMLAudioElement | null = null
     let sourceNode: MediaElementAudioSourceNode | null = null
@@ -149,7 +149,7 @@ export function createAudioElementMode(graph: AudioGraph, environment: Pick<Envi
             generation += 1
             const startGeneration = generation
             const context = await graph.getContext()
-            const masterGain = await graph.getMasterGain()
+            const output = await graph.getSoundOutput(sound)
             const audioElement = getElement()
             if (sourceNode === null) {
                 sourceNode = context.createMediaElementSource(audioElement)
@@ -161,7 +161,7 @@ export function createAudioElementMode(graph: AudioGraph, environment: Pick<Envi
             if (gain === undefined) {
                 gain = context.createGain()
                 gain.gain.value = sound.gain
-                gain.connect(masterGain)
+                gain.connect(output)
                 gains.set(sound, gain)
             }
             if (connectedGain !== gain) {
@@ -211,6 +211,7 @@ export function createAudioElementMode(graph: AudioGraph, environment: Pick<Envi
             stop(sound)
             gains.get(sound)?.disconnect()
             gains.delete(sound)
+            graph.releaseSoundOutput(sound)
             if (progressWatch?.sound === sound) {
                 stopProgressWatch()
             }
@@ -239,8 +240,9 @@ export function createAudioElementMode(graph: AudioGraph, environment: Pick<Envi
                 element.remove()
             }
             sourceNode?.disconnect()
-            for (const gain of gains.values()) {
+            for (const [sound, gain] of gains) {
                 gain.disconnect()
+                graph.releaseSoundOutput(sound)
             }
             gains.clear()
             element = null

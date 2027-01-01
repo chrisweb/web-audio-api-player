@@ -14,7 +14,7 @@ import {
 } from './constants.ts'
 import { PlayerError } from './errors.ts'
 import { browserEnvironment } from './environment.ts'
-import { createAudioGraph } from './audio-graph.ts'
+import { createAudioGraph, createChannelGraph } from './audio-graph.ts'
 import { chooseSource } from './sources.ts'
 import { createQueue, addToQueue, resolveSound, withCurrentIndex } from './queue.ts'
 import { readInitialVolume, storeVolume, assertVolume, volumeToGain } from './volume.ts'
@@ -29,7 +29,7 @@ import { createBufferMode } from './modes/buffer.ts'
 import { createXhrLoader } from './modes/xhr-loader.ts'
 import { createFetchLoader } from './modes/fetch-loader.ts'
 import type { Environment } from './environment.ts'
-import type { AudioGraph } from './audio-graph.ts'
+import type { ChannelGraph } from './audio-graph.ts'
 import type { Queue } from './queue.ts'
 import type { SoundRecord } from './sound.ts'
 import type { SoundEvent } from './sound-state.ts'
@@ -143,7 +143,7 @@ export function isSupportedIn(environment: Environment, loadPlayerMode: PlayerMo
 }
 
 // createPlayer with another browser (tests) and, for tests, another player mode
-export function createPlayerWithEnvironment(userOptions: PlayerOptions, environment: Environment, createMode?: (graph: AudioGraph) => PlaybackMode): Player {
+export function createPlayerWithEnvironment(userOptions: PlayerOptions, environment: Environment, createMode?: (graph: ChannelGraph) => PlaybackMode): Player {
 
     const options = playerOptionsOf(userOptions)
     const isAudioMode = options.loadPlayerMode === PLAYER_MODE_AUDIO
@@ -158,11 +158,13 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
     let volume = readInitialVolume(options.volume, options.persistVolume, environment.storage)
     let muted = false
     const graph = createAudioGraph(environment, { audioContext: userOptions.audioContext, gain: volumeToGain(volume), volumeTransitionTime: options.volumeTransitionTime, resumeTimeout: RESUME_TIMEOUT })
+    // the default channel (its volume stays at 100%: the player's volume is the master volume)
+    const channelGraph = createChannelGraph(graph, { gain: 1, volumeTransitionTime: options.volumeTransitionTime })
     const mode = createMode !== undefined
-        ? createMode(graph)
+        ? createMode(channelGraph)
         : isAudioMode
-            ? createAudioElementMode(graph, environment, { addAudioElementsToDom: options.addAudioElementsToDom, crossOrigin: options.crossOrigin })
-            : createBufferMode(graph, isFetchMode ? createFetchLoader(environment, options.crossOrigin) : createXhrLoader(environment, options.crossOrigin))
+            ? createAudioElementMode(channelGraph, environment, { addAudioElementsToDom: options.addAudioElementsToDom, crossOrigin: options.crossOrigin })
+            : createBufferMode(channelGraph, isFetchMode ? createFetchLoader(environment, options.crossOrigin) : createXhrLoader(environment, options.crossOrigin))
 
     const silentMode = createSilentMode(environment, { playInSilentMode: options.playInSilentMode, usesWebAudio: !isAudioMode })
 
@@ -814,6 +816,7 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
             detachVisibility = null
             detachUnlock?.()
             mode.dispose()
+            channelGraph.dispose()
             silentMode.dispose()
             await graph.dispose()
         },

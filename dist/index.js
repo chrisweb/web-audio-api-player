@@ -213,6 +213,55 @@ function createAudioGraph(environment, options) {
         },
     };
 }
+function createChannelGraph(graph, options) {
+    let channelGain = null;
+    let gain = options.gain;
+    const outputs = new Map();
+    const getChannelGain = async () => {
+        const context = await graph.getContext();
+        const masterGain = await graph.getMasterGain();
+        // (another call may have created it while this one awaited)
+        if (channelGain === null) {
+            channelGain = context.createGain();
+            channelGain.gain.value = gain;
+            channelGain.connect(masterGain);
+        }
+        return channelGain;
+    };
+    return {
+        getContext: graph.getContext,
+        resume: graph.resume,
+        getSoundOutput: async (sound) => {
+            const node = await getChannelGain();
+            let output = outputs.get(sound);
+            if (output === undefined) {
+                output = node.context.createGain();
+                output.connect(node);
+                outputs.set(sound, output);
+            }
+            return output;
+        },
+        releaseSoundOutput: (sound) => {
+            var _a;
+            (_a = outputs.get(sound)) === null || _a === void 0 ? void 0 : _a.disconnect();
+            outputs.delete(sound);
+        },
+        setGain: async (newGain) => {
+            gain = newGain;
+            if (channelGain !== null) {
+                channelGain.gain.setTargetAtTime(newGain, channelGain.context.currentTime, options.volumeTransitionTime / 1000);
+            }
+        },
+        dispose: () => {
+            for (const output of outputs.values()) {
+                output.disconnect();
+            }
+            outputs.clear();
+            channelGain === null || channelGain === void 0 ? void 0 : channelGain.disconnect();
+            channelGain = null;
+        },
+    };
+}
 
 const CODEC_MIME_TYPES = {
     ogg: ['audio/ogg; codecs="vorbis"'],
@@ -791,7 +840,7 @@ function createAudioElementMode(graph, environment, options) {
             generation += 1;
             const startGeneration = generation;
             const context = await graph.getContext();
-            const masterGain = await graph.getMasterGain();
+            const output = await graph.getSoundOutput(sound);
             const audioElement = getElement();
             if (sourceNode === null) {
                 sourceNode = context.createMediaElementSource(audioElement);
@@ -803,7 +852,7 @@ function createAudioElementMode(graph, environment, options) {
             if (gain === undefined) {
                 gain = context.createGain();
                 gain.gain.value = sound.gain;
-                gain.connect(masterGain);
+                gain.connect(output);
                 gains.set(sound, gain);
             }
             if (connectedGain !== gain) {
@@ -855,6 +904,7 @@ function createAudioElementMode(graph, environment, options) {
             stop(sound);
             (_a = gains.get(sound)) === null || _a === void 0 ? void 0 : _a.disconnect();
             gains.delete(sound);
+            graph.releaseSoundOutput(sound);
             if ((progressWatch === null || progressWatch === void 0 ? void 0 : progressWatch.sound) === sound) {
                 stopProgressWatch();
             }
@@ -883,8 +933,9 @@ function createAudioElementMode(graph, environment, options) {
                 element.remove();
             }
             sourceNode === null || sourceNode === void 0 ? void 0 : sourceNode.disconnect();
-            for (const gain of gains.values()) {
+            for (const [sound, gain] of gains) {
                 gain.disconnect();
+                graph.releaseSoundOutput(sound);
             }
             gains.clear();
             element = null;
@@ -944,14 +995,14 @@ function createBufferMode(graph, load) {
         handle.generation += 1;
         const generation = handle.generation;
         const context = await graph.getContext();
-        const masterGain = await graph.getMasterGain();
+        const output = await graph.getSoundOutput(sound);
         if (handle.generation !== generation) {
             return false;
         }
         if (handle.gain === null) {
             handle.gain = context.createGain();
             handle.gain.gain.value = sound.gain;
-            handle.gain.connect(masterGain);
+            handle.gain.connect(output);
         }
         stopSource(handle);
         const audioBuffer = sound.audioBuffer;
@@ -987,6 +1038,7 @@ function createBufferMode(graph, load) {
         stop(sound);
         (_b = (_a = handles.get(sound)) === null || _a === void 0 ? void 0 : _a.gain) === null || _b === void 0 ? void 0 : _b.disconnect();
         handles.delete(sound);
+        graph.releaseSoundOutput(sound);
     };
     return {
         preloads: true,
@@ -1261,9 +1313,11 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
     let volume = readInitialVolume(options.volume, options.persistVolume, environment.storage);
     let muted = false;
     const graph = createAudioGraph(environment, { audioContext: userOptions.audioContext, gain: volumeToGain(volume), volumeTransitionTime: options.volumeTransitionTime, resumeTimeout: RESUME_TIMEOUT });
+    // the default channel (its volume stays at 100%: the player's volume is the master volume)
+    const channelGraph = createChannelGraph(graph, { gain: 1, volumeTransitionTime: options.volumeTransitionTime });
     const mode = isAudioMode
-            ? createAudioElementMode(graph, environment, { addAudioElementsToDom: options.addAudioElementsToDom, crossOrigin: options.crossOrigin })
-            : createBufferMode(graph, isFetchMode ? createFetchLoader(environment, options.crossOrigin) : createXhrLoader(environment, options.crossOrigin));
+            ? createAudioElementMode(channelGraph, environment, { addAudioElementsToDom: options.addAudioElementsToDom, crossOrigin: options.crossOrigin })
+            : createBufferMode(channelGraph, isFetchMode ? createFetchLoader(environment, options.crossOrigin) : createXhrLoader(environment, options.crossOrigin));
     const silentMode = createSilentMode(environment, { playInSilentMode: options.playInSilentMode, usesWebAudio: !isAudioMode });
     let queue = createQueue();
     const views = new Map();
@@ -1892,6 +1946,7 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
             detachVisibility = null;
             detachUnlock === null || detachUnlock === void 0 ? void 0 : detachUnlock();
             mode.dispose();
+            channelGraph.dispose();
             silentMode.dispose();
             await graph.dispose();
         },

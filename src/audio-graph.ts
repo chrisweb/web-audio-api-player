@@ -136,3 +136,71 @@ export function createAudioGraph(environment: Environment, options: AudioGraphOp
         },
     }
 }
+
+// what a channel's player mode gets: its sounds connect to their own output (a gain node for
+// fades), the outputs to the channel's gain node (its volume), that one to the master gain
+export interface ChannelGraph {
+    getContext(): Promise<AudioContext>
+    // see AudioGraph.resume()
+    resume(): Promise<AudioContext>
+    // the sound's output, created on first use
+    getSoundOutput(sound: object): Promise<GainNode>
+    // the sound left the channel
+    releaseSoundOutput(sound: object): void
+    // the channel's volume
+    setGain(gain: number): Promise<void>
+    // disconnects the channel's nodes, the context stays (other channels use it)
+    dispose(): void
+}
+
+export function createChannelGraph(graph: AudioGraph, options: { gain: number, volumeTransitionTime: number }): ChannelGraph {
+
+    let channelGain: GainNode | null = null
+    let gain = options.gain
+    const outputs = new Map<object, GainNode>()
+
+    const getChannelGain = async (): Promise<GainNode> => {
+        const context = await graph.getContext()
+        const masterGain = await graph.getMasterGain()
+        // (another call may have created it while this one awaited)
+        if (channelGain === null) {
+            channelGain = context.createGain()
+            channelGain.gain.value = gain
+            channelGain.connect(masterGain)
+        }
+        return channelGain
+    }
+
+    return {
+        getContext: graph.getContext,
+        resume: graph.resume,
+        getSoundOutput: async (sound) => {
+            const node = await getChannelGain()
+            let output = outputs.get(sound)
+            if (output === undefined) {
+                output = node.context.createGain()
+                output.connect(node)
+                outputs.set(sound, output)
+            }
+            return output
+        },
+        releaseSoundOutput: (sound) => {
+            outputs.get(sound)?.disconnect()
+            outputs.delete(sound)
+        },
+        setGain: async (newGain) => {
+            gain = newGain
+            if (channelGain !== null) {
+                channelGain.gain.setTargetAtTime(newGain, channelGain.context.currentTime, options.volumeTransitionTime / 1000)
+            }
+        },
+        dispose: () => {
+            for (const output of outputs.values()) {
+                output.disconnect()
+            }
+            outputs.clear()
+            channelGain?.disconnect()
+            channelGain = null
+        },
+    }
+}

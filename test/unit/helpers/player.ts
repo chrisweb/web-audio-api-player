@@ -1,5 +1,5 @@
 // a player on a fake PlaybackMode: the test decides when loads and starts finish and when sounds end
-import type { AudioGraph } from '../../../src/audio-graph.ts'
+import type { ChannelGraph } from '../../../src/audio-graph.ts'
 import { createPlayerWithEnvironment } from '../../../src/player.ts'
 import { browserEnvironment } from '../../../src/environment.ts'
 import type { Environment } from '../../../src/environment.ts'
@@ -39,7 +39,7 @@ export interface FakeModeControl {
 }
 
 // graph: like the real modes, start() connects to the master gain (creates it on first use)
-export function createFakeMode(graph: () => AudioGraph | null = () => null): { mode: PlaybackMode, control: FakeModeControl } {
+export function createFakeMode(graph: () => ChannelGraph | null = () => null): { mode: PlaybackMode, control: FakeModeControl } {
     const loaded = new Set<SoundRecord>()
     const records = new Map<SoundId, SoundRecord>()
     const pendingLoads = new Map<SoundId, Pending<void> & { onProgress: ProgressCallback }>()
@@ -101,7 +101,7 @@ export function createFakeMode(graph: () => AudioGraph | null = () => null): { m
         },
         start: (sound, position, onEnded) => {
             control.calls.push(`start ${String(sound.id)} ${position}`)
-            void graph()?.getMasterGain()
+            void graph()?.getSoundOutput(sound)
             endings.set(sound.id, onEnded)
             positions.set(sound.id, position)
             if (control.nextStartError !== null) {
@@ -169,7 +169,7 @@ export async function cleanupPlayers(): Promise<void> {
 export function createTestPlayer(options: PlayerOptions = {}, browserOptions: InstallBrowserOptions = {}, changeEnvironment: (environment: Environment) => Environment = (environment) => environment) {
     const browser = installBrowser(browserOptions)
     const environment = changeEnvironment(browserEnvironment(browser.globals))
-    let graph: AudioGraph | null = null
+    let graph: ChannelGraph | null = null
     const { mode, control } = createFakeMode(() => graph)
     const player = createPlayerWithEnvironment({ persistVolume: false, ...options }, environment, (playerGraph) => {
         graph = playerGraph
