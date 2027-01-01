@@ -205,3 +205,19 @@ test('a channel\'s audio elements get its crossOrigin and addAudioElementsToDom,
     await player.disconnect()
     await browser.restore()
 })
+
+test('a play() of one channel warms the audio elements of every channel in the user interaction (iOS)', async () => {
+    const t = createTestPlayer()
+    t.add('song')
+    t.player.addQueueChannel({ name: 'ambient' })
+    const effects = t.player.addSoundsChannel({ name: 'effects' })
+    const context = await t.player.getAudioContext()
+    effects.addSound({ id: 'click', audioBuffer: context.createBuffer(1, 100, 44100) })
+    effects.play('click')
+    assert.equal(t.control.unlocks, 1)
+    assert.equal(t.controlOf('ambient').unlocks, 1)
+    const playing = t.player.play()
+    assert.equal(t.controlOf('ambient').unlocks, 2)
+    await playing
+    await t.restore()
+})

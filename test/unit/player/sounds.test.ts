@@ -372,3 +372,61 @@ test('a sounds channel in fetch mode needs fetch', async () => {
     assert.equal(t.player.addSoundsChannel({ name: 'effects', loadPlayerMode: 'player_mode_ajax' }).name, 'effects')
     await t.restore()
 })
+
+test('disconnect() while an effect decodes creates no other audio context', async () => {
+    let contexts = 0
+    const t = createTestPlayer({}, {}, (environment) => ({
+        ...environment,
+        isAudioAllowed: () => true,
+        createAudioContext: () => {
+            contexts += 1
+            return environment.createAudioContext()
+        },
+    }))
+    const effects = t.player.addSoundsChannel({ name: 'effects' })
+    await (await t.player.getAudioContext()).resume()
+    effects.addSound({ id: 'click', arrayBuffer: new ArrayBuffer(16) })
+    effects.play('click')
+    await t.player.disconnect()
+    await sleep(20)
+    assert.equal(contexts, 1)
+    await t.restore()
+})
+
+test('a play() while the page is hidden doesn\'t cancel the automatic resume of the plays the page paused', async () => {
+    const t = createTestPlayer({ visibilityWatch: true })
+    const effects = t.player.addSoundsChannel({ name: 'effects' })
+    const hum = effects.addSound({ id: 'hum', audioBuffer: await second(t), loop: true })
+    const ding = effects.addSound({ id: 'ding', audioBuffer: await second(t) })
+    effects.play(hum)
+    await settle()
+    t.hide(true)
+    await settle()
+    // a timer plays a ding while the page is hidden
+    effects.play(ding)
+    await settle()
+    t.hide(false)
+    await settle()
+    assert.equal(running(t).filter((source) => source.node.buffer === hum.audioBuffer).length, 1)
+    await t.restore()
+})
+
+test('a play stopped at any moment before its source starts never starts one', async () => {
+    const t = createTestPlayer({}, {}, (environment) => ({ ...environment, isAudioAllowed: () => true }))
+    const effects = t.player.addSoundsChannel({ name: 'effects' })
+    await (await t.player.getAudioContext()).resume()
+    const click = effects.addSound({ id: 'click', audioBuffer: await second(t) })
+    for (let ticks = 0; ticks < 12; ticks++) {
+        const play = effects.play(click)
+        for (let tick = 0; tick < ticks; tick++) {
+            await Promise.resolve()
+        }
+        const started = running(t).length
+        play.stop()
+        await settle()
+        assert.equal(running(t).length, 0, `stopped after ${ticks} ticks`)
+        // a source that had started got stopped, none started later
+        assert.ok(started <= 1)
+    }
+    await t.restore()
+})

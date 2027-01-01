@@ -200,6 +200,11 @@ export function createPlayerWithEnvironment(userOptions: PlayerOptions, environm
                 await graph.freeze()
             }
         },
+        unlockChannels: () => {
+            for (const channel of channels) {
+                channel.unlock()
+            }
+        },
     }
 
     const addChannel = (channelOptions: QueueChannelOptions): QueueChannelInternal => {

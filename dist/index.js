@@ -1054,7 +1054,7 @@ function createQueueChannel(context, settings, createMode) {
         }
     }
     async function playSound(playOptions) {
-        var _a, _b, _c, _d, _e, _f;
+        var _a, _b, _c, _d, _e;
         ensureConnected();
         const fade = assertFade((_a = playOptions.fade) !== null && _a !== void 0 ? _a : settings.fade);
         operation += 1;
@@ -1065,8 +1065,8 @@ function createQueueChannel(context, settings, createMode) {
         }
         const record = resolved.item;
         const view = viewOf(record);
-        // the audio elements (iOS), while the user interaction that called play() is in progress
-        (_c = mode.unlock) === null || _c === void 0 ? void 0 : _c.call(mode);
+        // the audio elements of every channel (iOS), during the user interaction that called play()
+        context.unlockChannels();
         // starts the audio context while the user interaction that called play() is still in
         // progress (Safari allows it only then), the sound loads meanwhile
         const resuming = graph.resume();
@@ -1092,7 +1092,7 @@ function createQueueChannel(context, settings, createMode) {
         const { playTimeOffset } = playOptions;
         if (record.state === SOUND_STATE_PLAYING || record.state === SOUND_STATE_SEEKING) {
             // back to full gain (from where a fade out of it is), the others fade out now
-            void ((_d = fades.get(record)) === null || _d === void 0 ? void 0 : _d.to(1, fade));
+            void ((_c = fades.get(record)) === null || _c === void 0 ? void 0 : _c.to(1, fade));
             startLeaving();
             if (playTimeOffset !== undefined) {
                 await seekRecord(record, playTimeOffset);
@@ -1105,7 +1105,8 @@ function createQueueChannel(context, settings, createMode) {
         }
         // the audio elements are taken: this sound takes the one of another sound (no callbacks,
         // like switching sounds)
-        const evicted = mode.isLoaded(record) ? null : mode.evicts(record);
+        // (the sounds that leave play on until this one starts: they stay)
+        const evicted = mode.isLoaded(record) ? null : mode.evicts(record, [...leaving].filter(([, entry]) => !entry.started).map(([item]) => item));
         if (evicted !== null) {
             haltRecord(evicted);
         }
@@ -1141,7 +1142,7 @@ function createQueueChannel(context, settings, createMode) {
             }
         }
         else {
-            await ((_e = fades.get(record)) === null || _e === void 0 ? void 0 : _e.to(1, 0));
+            await ((_d = fades.get(record)) === null || _d === void 0 ? void 0 : _d.to(1, 0));
         }
         if (generation !== operation) {
             return view;
@@ -1166,7 +1167,7 @@ function createQueueChannel(context, settings, createMode) {
         record.position = position;
         beginProgress(record);
         if (fade > 0) {
-            void ((_f = fades.get(record)) === null || _f === void 0 ? void 0 : _f.to(1, fade));
+            void ((_e = fades.get(record)) === null || _e === void 0 ? void 0 : _e.to(1, fade));
         }
         startLeaving();
         if (!record.hasStarted) {
@@ -1197,6 +1198,15 @@ function createQueueChannel(context, settings, createMode) {
         const record = currentRecord();
         if (record === null) {
             return null;
+        }
+        // the sounds that leave (while the new one loads, or fading out) go silent too
+        if (fade > 0) {
+            for (const leavingRecord of leaving.keys()) {
+                fadeOut(leavingRecord, fade);
+            }
+        }
+        else {
+            haltLeaving();
         }
         if (fade > 0 && isSounding(record) && !await fadeToSilence(record, fade)) {
             return viewOf(record);
@@ -1310,11 +1320,17 @@ function createQueueChannel(context, settings, createMode) {
         var _a;
         ensureConnected();
         const record = findRecord(sound);
-        const evicted = mode.evicts(record);
+        // (a sound of the queue: the queue has a current sound)
+        const current = currentRecord();
+        // the current sound and the ones that leave but play on until it starts stay
+        const keep = [...leaving].filter(([, entry]) => !entry.started).map(([item]) => item);
+        const evicted = mode.isLoaded(record) ? null : mode.evicts(record, [current, ...keep]);
         if (evicted !== null) {
             // the audio elements are taken: loading this sound takes one from another sound
-            if (evicted === currentRecord()) {
+            if (evicted === current) {
                 operation += 1;
+                // the current sound goes: the ones it was going to replace go too
+                haltLeaving();
             }
             stopRecord(evicted);
         }
@@ -1501,6 +1517,18 @@ function decode(context, data) {
     });
 }
 
+// AbortSignal.reason only exists since 2022 (Safari 15.4, Chrome 98), older
+// browsers get an AbortError created here
+function abortReason(signal) {
+    var _a;
+    return (_a = signal.reason) !== null && _a !== void 0 ? _a : new DOMException('The operation was aborted.', 'AbortError');
+}
+function throwIfAborted(signal) {
+    if (signal.aborted) {
+        throw abortReason(signal);
+    }
+}
+
 const assertPlayGain = (gain) => {
     if (!Number.isFinite(gain) || gain < 0 || gain > 1) {
         throw new PlayerError('invalid_argument', `the gain of a play is a number from 0 to 1, got ${String(gain)}`);
@@ -1569,11 +1597,10 @@ function createSoundsChannel(context, settings, load) {
                 catch (error) {
                     throw new PlayerError('decode_failed', `sound "${String(entry.id)}" could not be decoded`, { soundId: entry.id, cause: error });
                 }
-                // (removeSound() may have come in meanwhile)
-                if (!controller.signal.aborted) {
-                    entry.audioBuffer = audioBuffer;
-                    entry.arrayBuffer = null;
-                }
+                // removeSound() or the end of the channel came in meanwhile
+                throwIfAborted(controller.signal);
+                entry.audioBuffer = audioBuffer;
+                entry.arrayBuffer = null;
             }
             finally {
                 entry.loading = null;
@@ -1611,16 +1638,21 @@ function createSoundsChannel(context, settings, load) {
     };
     const startSource = async (play) => {
         var _a;
+        // (a play that ended meanwhile, with its channel: no more nodes, no new context)
+        if (play.state !== 'pending') {
+            return;
+        }
         const entry = play.sound;
         const output = await channelGraph.getSoundOutput(entry);
         if (entry.output !== output) {
             output.gain.value = entry.gain;
             entry.output = output;
         }
-        const audioBuffer = entry.audioBuffer;
-        if (play.state !== 'pending' || audioBuffer === null) {
+        // stopped while the output got made (a pending play has its buffer: removeSound() ends it)
+        if (play.state !== 'pending') {
             return;
         }
+        const audioBuffer = entry.audioBuffer;
         const audioContext = output.context;
         if (play.node === null) {
             const node = audioContext.createGain();
@@ -1729,9 +1761,10 @@ function createSoundsChannel(context, settings, load) {
         if (!Number.isFinite(offset) || offset < 0) {
             throw new PlayerError('invalid_argument', `the offset is a number of seconds from 0, got ${String(offset)}`, { soundId: entry.id });
         }
-        pausedByVisibility = false;
-        // during the user interaction that called play(): the audio context (Safari) and the
-        // silent element of older iOS versions
+        // during the user interaction that called play(): the audio context (Safari), the silent
+        // element of older iOS versions, the audio elements of every channel (a new play doesn't
+        // cancel the resume of the plays a hidden page paused: they don't conflict)
+        context.unlockChannels();
         const resuming = graph.resume();
         resuming.catch(() => { });
         silentMode.play(true);
@@ -1975,18 +2008,6 @@ function watchVisibility(document, onHidden, onVisible) {
     return () => document.removeEventListener('visibilitychange', listener);
 }
 
-// AbortSignal.reason only exists since 2022 (Safari 15.4, Chrome 98), older
-// browsers get an AbortError created here
-function abortReason(signal) {
-    var _a;
-    return (_a = signal.reason) !== null && _a !== void 0 ? _a : new DOMException('The operation was aborted.', 'AbortError');
-}
-function throwIfAborted(signal) {
-    if (signal.aborted) {
-        throw abortReason(signal);
-    }
-}
-
 // two elements: a crossfade plays one sound in each
 const SLOTS = 2;
 // DOMException is not an Error subclass in older browsers, compare names
@@ -2000,6 +2021,8 @@ function createAudioElementMode(graph, environment, options) {
     const slots = Array.from({ length: SLOTS }, () => ({ element: null, sourceNode: null, holder: null, loadedSound: null, playingSound: null, connectedGain: null, generation: 0, stopProgressWatch: null, lastUsed: 0, warmed: false }));
     const gains = new Map();
     let uses = 0;
+    // the slot evicts() chose for a sound: its load takes it
+    let reserved = null;
     const elementOf = (slot) => {
         if (slot.element === null) {
             const element = environment.createAudioElement();
@@ -2019,12 +2042,19 @@ function createAudioElementMode(graph, environment, options) {
         return slot.element;
     };
     const slotOf = (sound) => slots.find((slot) => slot.holder === sound);
-    // the slot a sound that has none gets: a free one, else the one of a sound that doesn't
-    // play, else the one that started longest ago
-    const slotFor = () => {
-        var _a, _b;
+    // the slot a sound that has none gets: a free one, else the one of a sound the channel
+    // doesn't keep, of those first the one of a sound that doesn't play, else the one that
+    // started longest ago (when the channel keeps both: the same without keep)
+    const slotFor = (keep) => {
+        var _a;
         const byAge = [...slots].sort((a, b) => a.lastUsed - b.lastUsed);
-        return (_b = (_a = byAge.find((slot) => slot.holder === null)) !== null && _a !== void 0 ? _a : byAge.find((slot) => slot.playingSound === null)) !== null && _b !== void 0 ? _b : byAge[0];
+        const free = byAge.find((slot) => slot.holder === null);
+        if (free !== undefined) {
+            return free;
+        }
+        const candidates = byAge.filter((slot) => !keep.includes(slot.holder));
+        const choices = candidates.length > 0 ? candidates : byAge;
+        return (_a = choices.find((slot) => slot.playingSound === null)) !== null && _a !== void 0 ? _a : choices[0];
     };
     // only the connection to this sound, the source node belongs to the slot
     const disconnectSource = (slot) => {
@@ -2072,11 +2102,13 @@ function createAudioElementMode(graph, environment, options) {
         slot.loadedSound = null;
     };
     return {
-        evicts: (sound) => {
+        evicts: (sound, keep) => {
             if (slotOf(sound) !== undefined) {
                 return null;
             }
-            return slotFor().holder;
+            const slot = slotFor(keep);
+            reserved = { sound, slot };
+            return slot.holder;
         },
         isLoaded: (sound) => { var _a; return ((_a = slotOf(sound)) === null || _a === void 0 ? void 0 : _a.loadedSound) === sound; },
         load: (sound, signal, onProgress) => new Promise((resolve, reject) => {
@@ -2087,11 +2119,12 @@ function createAudioElementMode(graph, environment, options) {
             }
             let slot = slotOf(sound);
             if (slot === undefined) {
-                slot = slotFor();
+                slot = (reserved === null || reserved === void 0 ? void 0 : reserved.sound) === sound ? reserved.slot : slotFor([]);
                 // (the player stopped the sound it held)
                 empty(slot);
                 slot.holder = sound;
             }
+            reserved = null;
             const loading = slot;
             uses += 1;
             loading.lastUsed = uses;
@@ -2246,7 +2279,13 @@ function createAudioElementMode(graph, environment, options) {
                     if (slot.holder === null) {
                         element.src = silentWavUrl();
                     }
-                    element.play().catch(() => { });
+                    // outside a user interaction the browser refuses it: the next unlock tries again
+                    // (the AbortError of the pause() right after means it started)
+                    element.play().catch((error) => {
+                        if (hasName(error, 'NotAllowedError')) {
+                            slot.warmed = false;
+                        }
+                    });
                     if (slot.playingSound === null) {
                         element.pause();
                     }
@@ -2670,6 +2709,11 @@ function createPlayerWithEnvironment(userOptions, environment, createMode) {
         freezeWhenIdle: async () => {
             if (!anyPlaying()) {
                 await graph.freeze();
+            }
+        },
+        unlockChannels: () => {
+            for (const channel of channels) {
+                channel.unlock();
             }
         },
     };

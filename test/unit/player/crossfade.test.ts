@@ -297,3 +297,41 @@ test('play() warms the audio elements of the mode in the same instant, within th
     await playing
     await t.restore()
 })
+
+test('pause() while the sound of a crossfade still loads stops the sound that was leaving: nothing plays on', async () => {
+    const t = createTestPlayer()
+    const a = t.add('a')
+    const b = t.add('b')
+    await t.player.play()
+    t.control.manualLoads = true
+    const playing = t.player.play({ whichSound: 'b', fade: 50 })
+    await settle()
+    await t.player.pause()
+    t.control.finishLoad('b')
+    await playing
+    await sleep(100)
+    assert.equal(a.state, STOPPED)
+    assert.equal(b.state, STOPPED)
+    assert.equal(t.player.getChannel().isPlaying(), false)
+    await t.restore()
+})
+
+test('pause({ fade }) during a crossfade fades the sound that leaves out too, then nothing plays', async () => {
+    const t = createTestPlayer()
+    const a = t.add('a')
+    t.add('b')
+    await t.player.play()
+    t.control.manualLoads = true
+    const playing = t.player.play({ whichSound: 'b', fade: 200 })
+    await settle()
+    const pausing = t.player.pause({ fade: 40 })
+    assert.equal(a.state, PLAYING)
+    await pausing
+    await sleep(80)
+    assert.equal(a.state, STOPPED)
+    assert.deepEqual(curves(await t.automationOf('a')).pop(), [1, 0])
+    t.control.finishLoad('b')
+    await playing
+    assert.equal(t.player.getChannel().isPlaying(), false)
+    await t.restore()
+})

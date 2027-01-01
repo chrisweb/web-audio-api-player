@@ -352,8 +352,8 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
         }
         const record = resolved.item
         const view = viewOf(record)
-        // the audio elements (iOS), while the user interaction that called play() is in progress
-        mode.unlock?.()
+        // the audio elements of every channel (iOS), during the user interaction that called play()
+        context.unlockChannels()
         // starts the audio context while the user interaction that called play() is still in
         // progress (Safari allows it only then), the sound loads meanwhile
         const resuming = graph.resume()
@@ -391,7 +391,8 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
         }
         // the audio elements are taken: this sound takes the one of another sound (no callbacks,
         // like switching sounds)
-        const evicted = mode.isLoaded(record) ? null : mode.evicts(record)
+        // (the sounds that leave play on until this one starts: they stay)
+        const evicted = mode.isLoaded(record) ? null : mode.evicts(record, [...leaving].filter(([, entry]) => !entry.started).map(([item]) => item))
         if (evicted !== null) {
             haltRecord(evicted)
         }
@@ -480,6 +481,14 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
         const record = currentRecord()
         if (record === null) {
             return null
+        }
+        // the sounds that leave (while the new one loads, or fading out) go silent too
+        if (fade > 0) {
+            for (const leavingRecord of leaving.keys()) {
+                fadeOut(leavingRecord, fade)
+            }
+        } else {
+            haltLeaving()
         }
         if (fade > 0 && isSounding(record) && !await fadeToSilence(record, fade)) {
             return viewOf(record)
@@ -595,11 +604,17 @@ export function createQueueChannel(context: ChannelContext, settings: QueueChann
     async function loadSound(sound: SoundView | SoundId, afterLoadingAction?: AfterLoadingAction): Promise<SoundView> {
         ensureConnected()
         const record = findRecord(sound)
-        const evicted = mode.evicts(record)
+        // (a sound of the queue: the queue has a current sound)
+        const current = currentRecord() as SoundRecord
+        // the current sound and the ones that leave but play on until it starts stay
+        const keep = [...leaving].filter(([, entry]) => !entry.started).map(([item]) => item)
+        const evicted = mode.isLoaded(record) ? null : mode.evicts(record, [current, ...keep])
         if (evicted !== null) {
             // the audio elements are taken: loading this sound takes one from another sound
-            if (evicted === currentRecord()) {
+            if (evicted === current) {
                 operation += 1
+                // the current sound goes: the ones it was going to replace go too
+                haltLeaving()
             }
             stopRecord(evicted)
         }

@@ -362,7 +362,7 @@ test('loading another sound while one plays uses the second element and the firs
     const a = await loaded(t, 'a')
     await t.mode.start(a, 0, () => {})
     const b = t.sound('b')
-    assert.equal(t.mode.evicts(b), null)
+    assert.equal(t.mode.evicts(b, []), null)
     const loading = t.mode.load(b, signal(), () => {})
     t.fire('canplaythrough')
     await loading
@@ -386,7 +386,7 @@ test('a third sound takes the element of the sound that doesn\'t play, else the 
     const b = await loaded(t, 'b')
     const c = t.sound('c')
     // b doesn't play
-    assert.equal(t.mode.evicts(c), b)
+    assert.equal(t.mode.evicts(c, []), b)
     const element = b.audioElement
     const loading = t.mode.load(c, signal(), () => {})
     t.fire('canplaythrough')
@@ -396,8 +396,43 @@ test('a third sound takes the element of the sound that doesn\'t play, else the 
     assert.equal(t.mode.isLoaded(b), false)
     // both play: the one that started first goes
     await t.mode.start(c, 0, () => {})
-    assert.equal(t.mode.evicts(t.sound('d')), a)
+    assert.equal(t.mode.evicts(t.sound('d'), []), a)
     // a sound that has an element keeps it
-    assert.equal(t.mode.evicts(a), null)
+    assert.equal(t.mode.evicts(a, []), null)
+    await t.restore()
+})
+
+test('a warm-up the browser refuses (outside a user interaction) gets tried again at the next unlock()', async () => {
+    const t = await setup()
+    let plays = 0
+    t.setPlay(() => {
+        plays += 1
+        return Promise.reject(domError('NotAllowedError'))
+    })
+    t.mode.unlock?.()
+    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    assert.equal(plays, 2)
+    t.setPlay(() => {
+        plays += 1
+        return Promise.resolve()
+    })
+    t.mode.unlock?.()
+    assert.equal(plays, 4)
+    // warmed: nothing more
+    t.mode.unlock?.()
+    assert.equal(plays, 4)
+    await t.restore()
+})
+
+test('when the player keeps both sounds that have an element, the one that doesn\'t play goes, else the one that started first', async () => {
+    const t = await setup()
+    const a = await loaded(t, 'a')
+    await t.mode.start(a, 0, () => {})
+    const b = await loaded(t, 'b')
+    assert.equal(t.mode.evicts(t.sound('c'), [a, b]), b)
+    await t.mode.start(b, 0, () => {})
+    assert.equal(t.mode.evicts(t.sound('c'), [a, b]), a)
+    // the one it keeps stays when the other one can go
+    assert.equal(t.mode.evicts(t.sound('c'), [a]), b)
     await t.restore()
 })

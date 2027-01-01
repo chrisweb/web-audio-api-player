@@ -20,6 +20,8 @@ export interface ChannelContext {
     pauseSilentModeWhenIdle(): void
     // once no channel plays anymore, the audio context gets suspended too
     freezeWhenIdle(): Promise<void>
+    // during a user interaction: the audio elements of every channel (iOS warms them then)
+    unlockChannels(): void
 }
 
 // what the player needs from each of its channels

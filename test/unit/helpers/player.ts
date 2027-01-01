@@ -150,6 +150,7 @@ export function createFakeMode(graph: () => ChannelGraph | null = () => null): {
             }
             positions.set(sound.id, position)
         },
+        // (one element: keep can't be helped)
         evicts: (sound) => !control.preloads && holder !== null && holder !== sound ? holder : null,
         release: (sound) => {
             control.calls.push(`release ${String(sound.id)}`)

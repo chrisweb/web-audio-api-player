@@ -51,6 +51,8 @@ export function createAudioElementMode(graph: ChannelGraph, environment: Pick<En
     const slots: Slot[] = Array.from({ length: SLOTS }, () => ({ element: null, sourceNode: null, holder: null, loadedSound: null, playingSound: null, connectedGain: null, generation: 0, stopProgressWatch: null, lastUsed: 0, warmed: false }))
     const gains = new Map<SoundRecord, GainNode>()
     let uses = 0
+    // the slot evicts() chose for a sound: its load takes it
+    let reserved: { sound: SoundRecord, slot: Slot } | null = null
 
     const elementOf = (slot: Slot): HTMLAudioElement => {
         if (slot.element === null) {
@@ -73,11 +75,18 @@ export function createAudioElementMode(graph: ChannelGraph, environment: Pick<En
 
     const slotOf = (sound: SoundRecord): Slot | undefined => slots.find((slot) => slot.holder === sound)
 
-    // the slot a sound that has none gets: a free one, else the one of a sound that doesn't
-    // play, else the one that started longest ago
-    const slotFor = (): Slot => {
+    // the slot a sound that has none gets: a free one, else the one of a sound the channel
+    // doesn't keep, of those first the one of a sound that doesn't play, else the one that
+    // started longest ago (when the channel keeps both: the same without keep)
+    const slotFor = (keep: readonly SoundRecord[]): Slot => {
         const byAge = [...slots].sort((a, b) => a.lastUsed - b.lastUsed)
-        return byAge.find((slot) => slot.holder === null) ?? byAge.find((slot) => slot.playingSound === null) ?? byAge[0] as Slot
+        const free = byAge.find((slot) => slot.holder === null)
+        if (free !== undefined) {
+            return free
+        }
+        const candidates = byAge.filter((slot) => !keep.includes(slot.holder as SoundRecord))
+        const choices = candidates.length > 0 ? candidates : byAge
+        return choices.find((slot) => slot.playingSound === null) ?? choices[0] as Slot
     }
 
     // only the connection to this sound, the source node belongs to the slot
@@ -130,11 +139,13 @@ export function createAudioElementMode(graph: ChannelGraph, environment: Pick<En
     }
 
     return {
-        evicts: (sound) => {
+        evicts: (sound, keep) => {
             if (slotOf(sound) !== undefined) {
                 return null
             }
-            return slotFor().holder
+            const slot = slotFor(keep)
+            reserved = { sound, slot }
+            return slot.holder
         },
         isLoaded: (sound) => slotOf(sound)?.loadedSound === sound,
         load: (sound, signal, onProgress) => new Promise<void>((resolve, reject) => {
@@ -145,11 +156,12 @@ export function createAudioElementMode(graph: ChannelGraph, environment: Pick<En
             }
             let slot = slotOf(sound)
             if (slot === undefined) {
-                slot = slotFor()
+                slot = reserved?.sound === sound ? reserved.slot : slotFor([])
                 // (the player stopped the sound it held)
                 empty(slot)
                 slot.holder = sound
             }
+            reserved = null
             const loading = slot
             uses += 1
             loading.lastUsed = uses
@@ -302,7 +314,13 @@ export function createAudioElementMode(graph: ChannelGraph, environment: Pick<En
                     if (slot.holder === null) {
                         element.src = silentWavUrl()
                     }
-                    element.play().catch(() => {})
+                    // outside a user interaction the browser refuses it: the next unlock tries again
+                    // (the AbortError of the pause() right after means it started)
+                    element.play().catch((error: unknown) => {
+                        if (hasName(error, 'NotAllowedError')) {
+                            slot.warmed = false
+                        }
+                    })
                     if (slot.playingSound === null) {
                         element.pause()
                     }

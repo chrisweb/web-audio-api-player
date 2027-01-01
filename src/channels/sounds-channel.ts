@@ -6,6 +6,7 @@ import { assertVolume, volumeToGain } from '../volume.ts'
 import { createIdGenerator } from '../sound.ts'
 import { assertFade, createFade } from '../fade.ts'
 import { decode, withSoundId } from '../modes/decode.ts'
+import { throwIfAborted } from '../modes/abort.ts'
 import type { Fade } from '../fade.ts'
 import type { Loader } from '../modes/xhr-loader.ts'
 import type { ChannelContext, ChannelInternal } from './types.ts'
@@ -149,11 +150,10 @@ export function createSoundsChannel(context: ChannelContext, settings: SoundsCha
                 } catch (error) {
                     throw new PlayerError('decode_failed', `sound "${String(entry.id)}" could not be decoded`, { soundId: entry.id, cause: error })
                 }
-                // (removeSound() may have come in meanwhile)
-                if (!controller.signal.aborted) {
-                    entry.audioBuffer = audioBuffer
-                    entry.arrayBuffer = null
-                }
+                // removeSound() or the end of the channel came in meanwhile
+                throwIfAborted(controller.signal)
+                entry.audioBuffer = audioBuffer
+                entry.arrayBuffer = null
             } finally {
                 entry.loading = null
                 entry.controller = null
@@ -191,16 +191,21 @@ export function createSoundsChannel(context: ChannelContext, settings: SoundsCha
     }
 
     const startSource = async (play: PlayEntry): Promise<void> => {
+        // (a play that ended meanwhile, with its channel: no more nodes, no new context)
+        if (play.state !== 'pending') {
+            return
+        }
         const entry = play.sound
         const output = await channelGraph.getSoundOutput(entry)
         if (entry.output !== output) {
             output.gain.value = entry.gain
             entry.output = output
         }
-        const audioBuffer = entry.audioBuffer
-        if (play.state !== 'pending' || audioBuffer === null) {
+        // stopped while the output got made (a pending play has its buffer: removeSound() ends it)
+        if ((play.state as PlayState) !== 'pending') {
             return
         }
+        const audioBuffer = entry.audioBuffer as AudioBuffer
         const audioContext = output.context
         if (play.node === null) {
             const node = audioContext.createGain()
@@ -311,9 +316,10 @@ export function createSoundsChannel(context: ChannelContext, settings: SoundsCha
         if (!Number.isFinite(offset) || offset < 0) {
             throw new PlayerError('invalid_argument', `the offset is a number of seconds from 0, got ${String(offset)}`, { soundId: entry.id })
         }
-        pausedByVisibility = false
-        // during the user interaction that called play(): the audio context (Safari) and the
-        // silent element of older iOS versions
+        // during the user interaction that called play(): the audio context (Safari), the silent
+        // element of older iOS versions, the audio elements of every channel (a new play doesn't
+        // cancel the resume of the plays a hidden page paused: they don't conflict)
+        context.unlockChannels()
         const resuming = graph.resume()
         resuming.catch(() => {})
         silentMode.play(true)

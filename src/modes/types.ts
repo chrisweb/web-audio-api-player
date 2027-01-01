@@ -6,8 +6,9 @@ export type ProgressCallback = (percent: number, total: number, loaded: number) 
 // (source nodes, gain nodes, the audio element) to itself
 export interface PlaybackMode {
     // the sound that loses its audio element when this one loads (stop it first), null when
-    // the mode has room for this sound (the buffer modes always have)
-    evicts(sound: SoundRecord): SoundRecord | null
+    // the mode has room for this sound (the buffer modes always have); never one of keep if it
+    // can be helped; the load right after it gets that element
+    evicts(sound: SoundRecord, keep: readonly SoundRecord[]): SoundRecord | null
     isLoaded(sound: SoundRecord): boolean
     // fills the sound's duration (unless set manually) and the mode's data,
     // rejects with a PlayerError (load_failed, decode_failed) or with the signal's reason

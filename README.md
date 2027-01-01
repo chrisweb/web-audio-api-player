@@ -1,5 +1,5 @@
 [![npm version](https://img.shields.io/npm/v/web-audio-api-player.svg?style=flat)](https://www.npmjs.com/package/web-audio-api-player)
-[![GitHub license](https://img.shields.io/github/license/chrisweb/web-audio-api-player?style=flat)](https://github.com/chrisweb/web-audio-api-player/blob/master/LICENSE)
+[![GitHub license](https://img.shields.io/github/license/chrisweb/web-audio-api-player?style=flat)](https://github.com/chrisweb/web-audio-api-player/blob/main/LICENSE)
 
 # web audio API player
 
@@ -7,24 +7,35 @@
 
 ## About this project
 
-🎶 An opensource javascript (typescript) audio player for the browser, built using the Web Audio API with support for HTML5 audio elements  
+🎶 An open source audio player for the browser, written in TypeScript, built on the Web Audio API and HTML5 audio elements. It has no UI of its own: it is the core you build your player on, a music player, a podcast app, or the music and sound effects of a game.
 
-This player can be added to any javascript project and extended in many ways, it is not bound to a specific UI, this player is just a core that can be used to create any kind of player you can imagine  
+What it does:
 
-To get started I recommend checking out the [demo page](https://chrisweb.github.io/web-audio-api-player/), then the [guide to building a simple audio player UI](#guide-to-building-a-simple-audio-player-ui) in this readme, or head straight to the [player options](#player-options) and functions documentation, but also have a look at the code of the working [simple player example](examples/simple-player) that is part of this repository  
+* a **queue** of songs: play, pause, stop, next, previous, seek, loop, with callbacks for the loading and playing progress
+* three **player modes**: it streams through an audio element, or loads and decodes the whole file with XMLHttpRequest or fetch
+* **channels**: music, ambient loops and voices play at the same time, each with its own queue and volume under the master volume
+* **sounds channels** for effects: sounds that overlap, fire and forget, with a limit per sound
+* **crossfade** between songs with equal power curves, that turn around when the listener goes back
+* the things browsers make hard: audio that stays locked until the first click, the silent switch of iPhones, pages that get hidden, unlocking on mobile
+* its types included, no dependencies, it runs in browsers back to Chrome 71 and Safari 12.1 (iOS 12.2)
 
 > [!IMPORTANT]  
 > version 6 is a rewrite with a new API, if you come from version 5 read the [migration guide](MIGRATION.md)
 
-If you want to help improve the documentation or contribute to this project by improving and fixing it, then first check out the [TODOs section](#todos-ideas-for-future-improvements) below, maybe there is something in the list you want to help with  
+To get started, try the [demo page](https://chrisweb.github.io/web-audio-api-player/), read the [quick start](#quick-start) and the [guide to building a simple audio player UI](#guide-to-building-a-simple-audio-player-ui), or go straight to the [player options](#player-options) and [functions](#player-functions). The [simple player example](examples/simple-player) in this repository is a complete player with a UI.
 
-Any contribution, even things not listed on the TODO list are of course welcome. To get started check out the section ["contributing" section](#contributing-prs-welcome) below  
+If you found a bug or want a new feature, please open an issue on the [issues page](https://github.com/chrisweb/web-audio-api-player/issues), for questions there is the [discussions page](https://github.com/chrisweb/web-audio-api-player/discussions). Contributions are welcome, also to the documentation: the [TODOs](#todos-ideas-for-future-improvements) list ideas, the ["contributing" section](#contributing-prs-welcome) explains how to start.
 
-If you found a bug or want to request a new feature please go to the [issues page](https://github.com/chrisweb/web-audio-api-player/issues) and if you have a question please use the [dicussions page](https://github.com/chrisweb/web-audio-api-player/discussions)  
+### Contents
+
+* [demo](#demo), [installation](#installation), [quick start](#quick-start), [examples](#examples)
+* documentation: [guide to building a simple audio player UI](#guide-to-building-a-simple-audio-player-ui), [player options](#player-options), [player functions](#player-functions), [channels](#channels), [sounds channels](#sounds-channels), [crossfade](#crossfade), [sound attributes](#sound-attributes), [sounds](#sounds), [errors](#errors)
+* the browser: [locked audio (autoplay and mobile)](#locked-audio-autoplay-and-mobile), [the silent switch of iOS](#the-silent-switch-of-ios), [player modes explained](#player-modes-explained), [browser support](#browser-support), [advanced usage](#advanced-usage)
+* the project: [development](#development-build), [tests](#development-tests), [changelog](#changelog), [contributing](#contributing-prs-welcome), [TODOs](#todos-ideas-for-future-improvements)
 
 ### Demo
 
-Try the player on the **[demo page](https://chrisweb.github.io/web-audio-api-player/)**: a playlist with the three player modes, the loading and playing progress, a waveform you can click to seek, the volume, and the code for the settings you pick
+Try the player on the **[demo page](https://chrisweb.github.io/web-audio-api-player/)**: a playlist in the three player modes, the loading and playing progress, a waveform you can click to seek, the volume, a crossfade between the songs, an effects pad that plays over the music in a sounds channel, and the code for the settings you pick
 
 I also use the player on my personal blog [chris.lu](https://chris.lu), there is a **"jukebox"** in the header on the top right. The **source code** for my blog is on GitHub in the [chris.lu repository](https://github.com/chrisweb/chris.lu), the [player UI](https://github.com/chrisweb/chris.lu/blob/main/components/neonRoad/player/UI.tsx) is a React component in which I use the **web audio API player**
 
@@ -46,6 +57,31 @@ or with yarn:
 `yarn add web-audio-api-player@beta`  
 
 it has no dependencies, it is an ES module (`import`), with its types included
+
+## quick start
+
+```ts
+import { createPlayer } from 'web-audio-api-player'
+
+const player = createPlayer()
+player.addSoundToQueue({ soundAttributes: { source: { url: '/music/song.mp3', codec: 'mp3' } } })
+
+// browsers only play audio after a user interaction: play from a click
+document.querySelector('#play').addEventListener('click', () => {
+    player.play().catch(console.error)
+})
+```
+
+a sound effect on top of the music:
+
+```ts
+const effects = player.addSoundsChannel({ name: 'effects' })
+effects.addSound({ id: 'click', source: { url: '/sounds/click.mp3', codec: 'mp3' } })
+
+document.querySelector('#button').addEventListener('click', () => {
+    effects.play('click')
+})
+```
 
 ## examples
 
@@ -398,14 +434,14 @@ await ambient.play()
 await ambient.setVolume(40)
 ```
 
-A queue channel (its `kind` is `CHANNEL_KIND_QUEUE`) has the queue and playback functions of the player: `play()`, `pause()`, `stop()`, `next()`, `previous()`, `first()`, `last()`, `setPosition()`, `setPositionInSeconds()`, `loadSound()`, `addSoundToQueue()`, `addSoundsToQueue()`, `resetQueue()`, `getQueue()`, `getCurrentSound()`, `setLoopQueue()` and `getLoopQueue()` (the `QueueControls` type), plus what every channel has (the `ChannelBase` type):
+A queue channel (its `kind` is `CHANNEL_KIND_QUEUE`) has the queue and playback functions of the player: `play()`, `pause()`, `stop()`, `next()`, `previous()`, `first()`, `last()`, `setPosition()`, `setPositionInSeconds()`, `loadSound()`, `addSoundToQueue()`, `addSoundsToQueue()`, `resetQueue()`, `getQueue()`, `getCurrentSound()`, `setLoopQueue()`, `getLoopQueue()`, `setFade()` and `getFade()` (the `QueueControls` type), plus what every channel has (the `ChannelBase` type):
 
 * `name` the channel's name
 * `kind` what kind of channel it is
 * `setVolume(volume)`, `getVolume()`, `mute()`, `unMute()` and `isMuted()`: the channel's own volume (0 to 100, default 100, not saved in the browser), muting the player doesn't change it and the reverse
 * `isPlaying()` true while a sound of the channel plays
 
-The options of `addQueueChannel()` (the `QueueChannelOptions` type): `name` (required, unique, not `DEFAULT_CHANNEL`), `loadPlayerMode`, `volume`, `loopQueue`, `soundsBaseUrl` (default: the player's), `playingProgressIntervalTime`, `playNextOnEnded`, `stopOnReset`, `crossOrigin` (default: the player's), `addAudioElementsToDom`, and the callbacks `onVolumeChange`, `onCurrentSoundChange` and `onQueueChange` of the channel. The `Channel` type is any channel. Errors of every channel go to the player's `onError`, the visibility watch pauses (or mutes) every channel and plays each one again, and the audio context gets suspended only when no channel plays anymore.
+The options of `addQueueChannel()` (the `QueueChannelOptions` type): `name` (required, unique, not `DEFAULT_CHANNEL`), `loadPlayerMode`, `volume`, `loopQueue`, `soundsBaseUrl` (default: the player's), `playingProgressIntervalTime`, `playNextOnEnded`, `stopOnReset`, `fade` (the [crossfade](#crossfade) of the channel, default 0), `crossOrigin` (default: the player's), `addAudioElementsToDom`, and the callbacks `onVolumeChange`, `onCurrentSoundChange` and `onQueueChange` of the channel. The `Channel` type is any channel. Errors of every channel go to the player's `onError`, the visibility watch pauses (or mutes) every channel and plays each one again, and the audio context gets suspended only when no channel plays anymore.
 
 ### sounds channels
 
@@ -439,7 +475,7 @@ A sounds channel (its `kind` is `CHANNEL_KIND_SOUNDS`) has what every channel ha
 * `stopSound(sound, options?)` stops every play of a sound, `stop(options?)` every play of the channel, both fade out first with `{ fade: 1500 }`
 * `pause()` and `resume()` pause and resume every play of the channel, each one continues where it was (the visibility watch uses them too)
 
-The attributes of a sound (the `ChannelSoundAttributes` type): `id` (optional, unique in the channel), `source` (one or several, like the sources of a queue sound), `arrayBuffer` or `audioBuffer` (instead of a source), `gain` (0 to 1, default 1), `loop` (default false), `maxPlays` (how many plays of the sound at the same time, at the limit the oldest one stops, default: no limit). A sound (the `ChannelSound` type) tells its `id`, `gain`, `loop`, `maxPlays`, `duration` (null until decoded), `audioBuffer`, `isLoaded` and `playing` (how many of its plays haven't ended), `setGain(gain)` changes its gain.
+The attributes of a sound (the `ChannelSoundAttributes` type): `id` (optional, unique in the channel), `source` (one or several, like the sources of a queue sound), `arrayBuffer` or `audioBuffer` (instead of a source), `gain` (from 0, default 1), `loop` (default false), `maxPlays` (how many plays of the sound at the same time, at the limit the oldest one stops, default: no limit). A sound (the `ChannelSound` type) tells its `id`, `gain`, `loop`, `maxPlays`, `duration` (null until decoded), `audioBuffer`, `isLoaded` and `playing` (how many of its plays haven't ended), `setGain(gain)` changes its gain.
 
 The options of a play (the `SoundPlayOptions` type): `gain` (0 to 1, default 1), `loop` (default: the sound's), `fade` (ms, it fades in), `offset` (seconds into the sound), `onEnded` (called when the play reached its end by itself). A play (the `SoundPlay` type) has its `sound`, `ended` (true once it is over), `stop(options?)` and `setGain(gain, options?)`. The loudness of a play is its gain × the gain of its sound × the volume of the channel × the master volume.
 
@@ -717,7 +753,7 @@ things I intend to add some day or if you want to help but are not sure what to 
 if you are interested in helping out 😊 by working on one of the following TODOs, please start by reading the ["contributing"](#contributing-prs-welcome) chapter above
 
 * add an option to the sound to allow setting a custom media element for audio mode!? similar to arraybuffer and soundbuffer for ajax mode
-* add a song feature to fade out (current song) / fade in (next song) maybe two new options fadeInDuration and fadeOutDuration would be enough, if the values are set we do a fade
+* channels inside channels (an "effects" volume over the weapons and the footsteps of a game), lowering the music while a voice plays (ducking), a crossfade at the natural end of a song (without a gap), see [issue #37](https://github.com/chrisweb/web-audio-api-player/issues/37)
 * add onDurationChange / onLoopChange callbacks to song(s)!?
 * add a shuffle songs feature, I thought about adding a PLAY_SHUFFLE(D) option for the play() function but then only the first song would be a random pick, so the player itself needs a shuffle mode which also shuffles the next songs, you need to be able to turn it on / off at any time
 * add an example where dev custom audiocontext gets connected to an [AnalyserNode](https://developer.mozilla.org/en-US/docs/Web/API/AnalyserNode) or oscilator node and then passed to player (to which we then connect the song gainnode and then connect that audiocontext to the destination)
