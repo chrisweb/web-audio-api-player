@@ -223,6 +223,7 @@ for (const browserName of browserNames()) {
                 ['select[name="hidden"]', 'mute', '', ['visibilityWatch', 'visibilityHiddenAction']],
                 ['input[name="playInSilentMode"]', false, true, ['playInSilentMode']],
                 ['input[name="fade"]', '1500', '0', ['fade']],
+                ['input[name="declick"]', false, true, ['declickTime']],
             ]
             for (const [selector, value, reset, expected] of settings) {
                 const set = async (newValue) => {

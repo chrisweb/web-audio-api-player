@@ -27,6 +27,7 @@ const DEFAULTS = {
     visibilityHiddenAction: VISIBILITY_HIDDEN_ACTION_PAUSE,
     playInSilentMode: true,
     fade: 0,
+    declickTime: 25,
 }
 
 // the names of the constants, for the code shown on the page
@@ -102,12 +103,13 @@ function readOptions() {
         visibilityHiddenAction: hidden === 'mute' ? VISIBILITY_HIDDEN_ACTION_MUTE : VISIBILITY_HIDDEN_ACTION_PAUSE,
         playInSilentMode: elements.playInSilentMode.checked,
         fade: Number(elements.fade.value),
+        declickTime: elements.declick.checked ? 25 : 0,
     }
 
 }
 
 // the options that only work when the player gets created
-const CREATION_OPTIONS = ['loadPlayerMode', 'playNextOnEnded', 'volumeTransitionTime', 'playingProgressIntervalTime', 'playInSilentMode']
+const CREATION_OPTIONS = ['loadPlayerMode', 'playNextOnEnded', 'volumeTransitionTime', 'playingProgressIntervalTime', 'playInSilentMode', 'declickTime']
 
 // the song shown in the waveform, the time and the credits
 
