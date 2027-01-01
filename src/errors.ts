@@ -41,3 +41,16 @@ export class PlayerError extends Error {
     }
 
 }
+
+export function isAbortError(error: unknown): boolean {
+    return typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'AbortError'
+}
+
+// errors the modes didn't map to a PlayerError (they should not happen)
+export function toPlayerError(error: unknown, soundId?: SoundId): PlayerError {
+    if (error instanceof PlayerError) {
+        return error
+    }
+    const message = error instanceof Error ? error.message : String(error)
+    return new PlayerError('load_failed', message, { soundId, cause: error })
+}
