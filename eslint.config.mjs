@@ -20,6 +20,8 @@ export default defineConfig([
             // local, git-ignored folders: plans and the agent workspace
             'plans/',
             '.superpowers/',
+            // settings and scripts of Claude Code (the status line), not code of the library
+            '.claude/',
         ],
     },
     {
