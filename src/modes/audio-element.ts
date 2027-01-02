@@ -230,7 +230,7 @@ export function createAudioElementMode(graph: ChannelGraph, environment: Pick<En
             audioElement.src = url
             audioElement.load()
         }),
-        start: async (sound, position, onEnded) => {
+        start: async (sound, position, onEnded, onOutsideChange) => {
             const slot = slotOf(sound)
             // the player loads a sound before it starts it: one without a slot was released
             if (slot === undefined) {
@@ -269,6 +269,26 @@ export function createAudioElementMode(graph: ChannelGraph, environment: Pick<En
                     onEnded()
                 }
             }
+            // the events arrive late: a pause the mode made, or one before it started again,
+            // finds no playing sound or an element that plays
+            audioElement.onpause = () => {
+                // (an element also pauses right before it ends)
+                if (slot.playingSound === sound && audioElement.paused && !audioElement.ended) {
+                    onOutsideChange?.(false)
+                }
+            }
+            audioElement.onplay = () => {
+                // (only a sound that is paused has the position pause() left it at)
+                if (slot.playingSound === null && slot.loadedSound === sound && slot.pausedAt !== null && !audioElement.paused) {
+                    slot.playingSound = sound
+                    // a seek while it was paused
+                    if (slot.pausedAt !== sound.position) {
+                        audioElement.currentTime = sound.position
+                    }
+                    slot.pausedAt = null
+                    onOutsideChange?.(true)
+                }
+            }
             if (slot.pausedAt !== position) {
                 audioElement.currentTime = position
             }
@@ -289,6 +309,7 @@ export function createAudioElementMode(graph: ChannelGraph, environment: Pick<En
                 }
                 throw new PlayerError('load_failed', `sound "${String(sound.id)}" could not be played`, { soundId: sound.id, cause: error })
             }
+            slot.warmed = true
             // Firefox can resolve play() although a pause() came in while it was pending
             return slot.generation === startGeneration
         },
@@ -353,14 +374,18 @@ export function createAudioElementMode(graph: ChannelGraph, environment: Pick<En
             }
         },
         // synchronous: called during the user interaction
-        // the first element gets created (its first load, in the first user interaction, unlocks
-        // it); the second one only when the channel can need it, warmed: a data: URL of silence
-        // when it has no sound (a Content-Security-Policy needs media-src data: for it)
+        // the first element: an empty one gets a load() without a source, in a user interaction
+        // that is enough for WebKit to let it load and play later (HTMLMediaElement::
+        // prepareForLoad), and a Content-Security-Policy has nothing to refuse; the second one only
+        // when the channel can need it, warmed: a data: URL of silence when it has no sound (a
+        // Content-Security-Policy needs media-src data: for it)
         unlock: (both) => {
-            elementOf(slots[0] as Slot)
-            for (const slot of both ? slots.slice(1) : []) {
+            for (const slot of both ? slots : slots.slice(0, 1)) {
                 const element = elementOf(slot)
-                if (!slot.warmed) {
+                if (slot === slots[0] && slot.holder === null) {
+                    // (nothing tells whether it worked: the next unlock loads it again)
+                    element.load()
+                } else if (!slot.warmed) {
                     slot.warmed = true
                     // an element without a sound plays a moment of silence
                     if (slot.holder === null) {

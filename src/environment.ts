@@ -27,7 +27,8 @@ export interface Environment {
     // whether the browser lets audio start right now, null when it can't tell
     isAudioAllowed(): boolean | null
     // the type of the page's audio session (Safari 16.4): 'playback' plays in the silent mode of
-    // iOS, 'ambient' doesn't; false where the browser has none
+    // iOS, 'ambient' doesn't; false where the browser has none. A type of the app for something
+    // else stays ('play-and-record': WebKit refuses the microphone while the type is another one)
     setAudioSessionType(type: 'playback' | 'ambient'): boolean
     // iPhone, iPad and iPod (iPads also say they are a Mac, with a touch screen): the silent switch exists there
     readonly isAppleMobile: boolean
@@ -58,6 +59,9 @@ interface BrowserGlobals {
         maxTouchPoints?: number
     }
 }
+
+// the types a player sets, and the one of a page that set none
+const PLAYER_SESSION_TYPES: readonly string[] = ['auto', 'playback', 'ambient']
 
 function readStorage(globals: BrowserGlobals): VolumeStorage | null {
     try {
@@ -123,7 +127,7 @@ export function browserEnvironment(globalObject: typeof globalThis = globalThis)
                 return false
             }
             // (setting it again does nothing)
-            if (audioSession.type !== type) {
+            if (audioSession.type !== type && PLAYER_SESSION_TYPES.includes(audioSession.type)) {
                 audioSession.type = type
             }
             return true

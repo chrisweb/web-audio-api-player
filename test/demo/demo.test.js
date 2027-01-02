@@ -67,7 +67,7 @@ function watchSources() {
 const contexts = []
 
 // opens the demo page; errors: page errors, console errors and warnings; requests: to other servers
-async function openDemo(browser) {
+async function openDemo(browser, path = '') {
     const context = await browser.newContext()
     contexts.push(context)
     const page = await context.newPage()
@@ -86,7 +86,7 @@ async function openDemo(browser) {
     })
     await page.addInitScript(watchSources)
     songRequests = 0
-    await page.goto(`${origin}/`)
+    await page.goto(`${origin}/${path}`)
     return { page, errors, requests }
 }
 
@@ -131,6 +131,18 @@ for (const browserName of browserNames()) {
                 return data.some((value, index) => index % 4 === 3 && value > 0)
             })
             assert.equal(painted, true)
+            assert.deepEqual(requests, [])
+            assert.deepEqual(errors, [])
+        })
+
+        test('the iPhone test page: unlock in a click, the song loads and plays later', async () => {
+            const { page, errors, requests } = await openDemo(browser, 'iphone-test.html?wait=1')
+            assert.equal(songRequests, 0, 'a song got loaded before the click')
+            await page.click('#unlock')
+            await page.waitForFunction(() => document.getElementById('log').textContent.includes('the song moves'), undefined, { timeout: 15000 })
+            assert.equal(await playingSources(page), 1)
+            await page.click('#pause')
+            await page.waitForFunction(() => document.getElementById('log').textContent.includes('paused at'))
             assert.deepEqual(requests, [])
             assert.deepEqual(errors, [])
         })

@@ -47,6 +47,8 @@ function toPlayerError(error, soundId) {
     return new PlayerError('load_failed', message, { soundId, cause: error });
 }
 
+// the types a player sets, and the one of a page that set none
+const PLAYER_SESSION_TYPES = ['auto', 'playback', 'ambient'];
 function readStorage(globals) {
     try {
         return globals.localStorage;
@@ -115,7 +117,7 @@ function browserEnvironment(globalObject = globalThis) {
                 return false;
             }
             // (setting it again does nothing)
-            if (audioSession.type !== type) {
+            if (audioSession.type !== type && PLAYER_SESSION_TYPES.includes(audioSession.type)) {
                 audioSession.type = type;
             }
             return true;
@@ -839,7 +841,11 @@ function createQueueChannel(context, settings, createMode) {
     let stopProgress = null;
     // the sound the onPlaying loop reports
     let progressRecord = null;
-    let pausedByVisibility = false;
+    // (the visibility watch paused the page, its pause action)
+    let pageHidden = false;
+    // the play() that follows when the page shows again: of the sound it paused, or the one that
+    // was on its way to start its sound when the page got hidden
+    let held = null;
     let volume = settings.volume;
     let muted = false;
     let removed = false;
@@ -851,8 +857,9 @@ function createQueueChannel(context, settings, createMode) {
     // a cut in the wave clicks: pauses, stops, starts, seeks and switches without a fade take
     // this short fade
     const declick = settings.declickTime;
-    // the operation of the play() that is on its way to start a sound (0: none)
-    let starting = 0;
+    // the play() that is on its way to start a sound, null: none, or a newer action took over;
+    // its options: what is left to do (the sound to play is the current one once it got chosen)
+    let starting = null;
     // a stop() without a fade of its own: its declick can't be called back, a play() meanwhile
     // plays the sound again once it stopped (replayed: the context stays running for it)
     let stopping = null;
@@ -860,6 +867,11 @@ function createQueueChannel(context, settings, createMode) {
     // another one is the current one; the unlock warms it only then
     let secondElement = settings.fade > 0;
     // ---- helpers
+    // a newer action: a play() that is on its way doesn't start its sound anymore
+    const supersede = () => {
+        operation += 1;
+        starting = null;
+    };
     const ensureConnected = () => {
         context.ensureConnected();
         if (removed) {
@@ -928,6 +940,8 @@ function createQueueChannel(context, settings, createMode) {
         leaving.delete(record);
         (_a = loadControllers.get(record)) === null || _a === void 0 ? void 0 : _a.abort();
         loadControllers.delete(record);
+        // (the next play() loads again, it must not get the promise of the aborted load)
+        pendingLoads.delete(record);
         mode.stop(record);
         if (progressRecord === record) {
             endProgress();
@@ -957,7 +971,7 @@ function createQueueChannel(context, settings, createMode) {
                 haltRecord(record);
                 // the last sound that played (a stop() faded it out while the new one loaded),
                 // unless a play() is on its way to start the next one
-                if (starting !== operation) {
+                if (starting === null) {
                     await context.freezeWhenIdle();
                 }
             }
@@ -1011,6 +1025,8 @@ function createQueueChannel(context, settings, createMode) {
         }
         const controller = new AbortController();
         loadControllers.set(record, controller);
+        // an aborted load changes nothing anymore: the next load of the sound may be on its way
+        const isLoading = () => loadControllers.get(record) === controller && record.state === SOUND_STATE_LOADING;
         if (record.state === SOUND_STATE_STOPPED) {
             transition(record, 'load');
         }
@@ -1019,9 +1035,12 @@ function createQueueChannel(context, settings, createMode) {
                 record.loadingProgress = percent;
                 safely(() => { var _a, _b; return (_b = (_a = record.callbacks).onLoading) === null || _b === void 0 ? void 0 : _b.call(_a, percent, total, loaded); });
             });
+            if (isLoading()) {
+                transition(record, 'loaded');
+            }
         }
         catch (error) {
-            if (record.state === SOUND_STATE_LOADING) {
+            if (isLoading()) {
                 transition(record, 'loadFailed');
             }
             throw isAbortError(error) ? error : toPlayerError(error, record.id);
@@ -1031,21 +1050,24 @@ function createQueueChannel(context, settings, createMode) {
                 loadControllers.delete(record);
             }
         }
-        if (record.state === SOUND_STATE_LOADING) {
-            transition(record, 'loaded');
-        }
     };
     // one load per sound at a time, a second play() waits for the same load
     const loadIfNeeded = (record) => {
         if (mode.isLoaded(record)) {
             return Promise.resolve();
         }
-        let pending = pendingLoads.get(record);
-        if (pending === undefined) {
-            pending = loadRecord(record).finally(() => pendingLoads.delete(record));
-            pendingLoads.set(record, pending);
+        const pending = pendingLoads.get(record);
+        if (pending !== undefined) {
+            return pending;
         }
-        return pending;
+        const loading = loadRecord(record).finally(() => {
+            // (an aborted load: the sound may have a new one)
+            if (pendingLoads.get(record) === loading) {
+                pendingLoads.delete(record);
+            }
+        });
+        pendingLoads.set(record, loading);
+        return loading;
     };
     const seekRecord = async (record, requested) => {
         const duration = record.duration;
@@ -1090,6 +1112,42 @@ function createQueueChannel(context, settings, createMode) {
             safely(() => { var _a, _b; return (_b = (_a = record.callbacks).onStopped) === null || _b === void 0 ? void 0 : _b.call(_a, position); });
         }
     };
+    // pauses a sound that plays or seeks, the mode too
+    const pauseRecord = (record) => {
+        const modePosition = mode.pause(record);
+        const position = record.state === SOUND_STATE_SEEKING ? record.position : modePosition;
+        record.position = position;
+        transition(record, 'pause');
+        endProgress();
+        safely(() => { var _a, _b; return (_b = (_a = record.callbacks).onPaused) === null || _b === void 0 ? void 0 : _b.call(_a, position); });
+    };
+    // the browser paused the audio element of a sound (a phone call, unplugged headphones, a
+    // headset button, the lock screen) or played it again: the sound follows
+    const onOutsideChange = (record, playing) => {
+        var _a;
+        if (playing) {
+            if (record.state === SOUND_STATE_PAUSED) {
+                supersede();
+                held = null;
+                // (another channel that stopped may have suspended it)
+                graph.resume().catch(reportError);
+                // the fade of a pause() left it silent
+                void ((_a = fades.get(record)) === null || _a === void 0 ? void 0 : _a.to(1, declick));
+                transition(record, 'start');
+                beginProgress(record);
+                safely(() => { var _a, _b; return (_b = (_a = record.callbacks).onResumed) === null || _b === void 0 ? void 0 : _b.call(_a, mode.getPosition(record)); });
+            }
+        }
+        else if (leaving.has(record)) {
+            // it was fading out anyway
+            haltRecord(record);
+        }
+        else if (isSounding(record) && record !== (silencing === null || silencing === void 0 ? void 0 : silencing.record)) {
+            // (a pause() or a stop() of the app that fades it out goes on)
+            supersede();
+            pauseRecord(record);
+        }
+    };
     const onSoundEnded = (record) => {
         if (removed || context.isDisconnected() || record.state !== SOUND_STATE_PLAYING) {
             return;
@@ -1123,24 +1181,23 @@ function createQueueChannel(context, settings, createMode) {
     };
     // ---- playback
     async function play(playOptions = {}) {
-        const playing = playSound(playOptions);
-        // (playSound() got its operation before its first await)
-        const generation = operation;
-        starting = generation;
+        const request = { options: playOptions };
         try {
-            return await playing;
+            return await playSound(playOptions, request);
         }
         finally {
-            if (starting === generation) {
-                starting = 0;
+            if (starting === request) {
+                starting = null;
             }
             // a play() that didn't start its sound (not allowed, overtaken, failed)
             context.pauseSilentModeWhenIdle();
         }
     }
-    async function playSound(playOptions) {
+    async function playSound(playOptions, request) {
         var _a, _b, _c, _d;
         ensureConnected();
+        const fade = assertFade((_a = playOptions.fade) !== null && _a !== void 0 ? _a : settings.fade);
+        starting = request;
         const waitFor = stopping;
         if (waitFor !== null) {
             // the stop() goes first, like without its declick (stop() then play() starts over);
@@ -1149,8 +1206,12 @@ function createQueueChannel(context, settings, createMode) {
             context.unlockChannels();
             graph.resume().catch(() => { });
             await waitFor.done;
+            // a newer action meanwhile
+            if (starting !== request) {
+                const current = currentRecord();
+                return current === null ? null : viewOf(current);
+            }
         }
-        const fade = assertFade((_a = playOptions.fade) !== null && _a !== void 0 ? _a : settings.fade);
         // the fade in of the sound that starts: the crossfade, else the declick
         const fadeIn = fade > 0 ? fade : declick;
         operation += 1;
@@ -1174,6 +1235,7 @@ function createQueueChannel(context, settings, createMode) {
         const resuming = graph.resume();
         resuming.catch(() => { });
         setCurrentIndex(resolved.index);
+        request.options = { fade: playOptions.fade };
         // a sound that fades out and gets played again stays
         leaving.delete(record);
         // without a crossfade the sounds that still fade out go now, in the declick time
@@ -1272,7 +1334,7 @@ function createQueueChannel(context, settings, createMode) {
         const position = record.position;
         let started;
         try {
-            started = await mode.start(record, position, () => onSoundEnded(record));
+            started = await mode.start(record, position, () => onSoundEnded(record), (playing) => onOutsideChange(record, playing));
         }
         catch (error) {
             if (generation !== operation) {
@@ -1306,7 +1368,7 @@ function createQueueChannel(context, settings, createMode) {
     let silencing = null;
     // fades the current sound out, false when a newer action took over meanwhile
     const fadeToSilence = async (record, fade) => {
-        operation += 1;
+        supersede();
         const generation = operation;
         silencing = { record, generation };
         try {
@@ -1344,14 +1406,9 @@ function createQueueChannel(context, settings, createMode) {
         if (fade > 0 && isSounding(record) && !await fadeToSilence(record, fade)) {
             return viewOf(record);
         }
-        operation += 1;
-        if (record.state === SOUND_STATE_PLAYING || record.state === SOUND_STATE_SEEKING) {
-            const modePosition = mode.pause(record);
-            const position = record.state === SOUND_STATE_SEEKING ? record.position : modePosition;
-            record.position = position;
-            transition(record, 'pause');
-            endProgress();
-            safely(() => { var _a, _b; return (_b = (_a = record.callbacks).onPaused) === null || _b === void 0 ? void 0 : _b.call(_a, position); });
+        supersede();
+        if (isSounding(record)) {
+            pauseRecord(record);
         }
         else {
             // cancels a start that is still pending
@@ -1361,7 +1418,7 @@ function createQueueChannel(context, settings, createMode) {
     }
     // the declick of a stop(): the sound fades out, then it stops whatever came meanwhile
     const declickAndStop = async (record) => {
-        operation += 1;
+        supersede();
         const generation = operation;
         silencing = { record, generation };
         try {
@@ -1372,6 +1429,7 @@ function createQueueChannel(context, settings, createMode) {
                 silencing = null;
             }
         }
+        // (not supersede(): a play() that waits for this stop goes on)
         operation += 1;
         stopRecord(record);
         haltLeaving();
@@ -1411,7 +1469,7 @@ function createQueueChannel(context, settings, createMode) {
                 return viewOf(record);
             }
         }
-        operation += 1;
+        supersede();
         stopRecord(record);
         // (without a fade, or once the current sound faded out: the sounds that leave too)
         if (fade === 0 || sounding) {
@@ -1469,13 +1527,14 @@ function createQueueChannel(context, settings, createMode) {
         const removed = queue.items.filter((record) => record !== keep);
         // the new queue right away: sounds added after this call belong to it
         queue = keep === null ? createQueue() : { items: [keep], currentIndex: 0 };
-        if (settings.stopOnReset && previous !== null) {
-            operation += 1;
-            stopRecord(previous);
+        if (keep === null) {
+            // the current sound left the queue: a play() of it that is still pending, or that waits
+            // for the page to show again, doesn't start
+            supersede();
+            held = null;
         }
-        else if (previous !== null && keep === null) {
-            // the current sound left the queue: a play() of it that is still pending doesn't start
-            operation += 1;
+        if (settings.stopOnReset && previous !== null) {
+            stopRecord(previous);
         }
         for (const record of removed) {
             haltRecord(record);
@@ -1502,11 +1561,12 @@ function createQueueChannel(context, settings, createMode) {
         }
         // the current sound and the ones that leave but play on until it starts stay
         const keep = [...leaving].filter(([, entry]) => !entry.started).map(([item]) => item);
+        const wasHidden = pageHidden;
         const evicted = mode.isLoaded(record) ? null : mode.evicts(record, [current, ...keep]);
         if (evicted !== null) {
             // the audio elements are taken: loading this sound takes one from another sound
             if (evicted === current) {
-                operation += 1;
+                supersede();
                 // the current sound goes: the ones it was going to replace go too
                 haltLeaving();
             }
@@ -1528,7 +1588,11 @@ function createQueueChannel(context, settings, createMode) {
             }
             throw error;
         }
-        if (afterLoadingAction === AFTER_LOADING_PLAY) {
+        if (afterLoadingAction === AFTER_LOADING_PLAY && pageHidden && !wasHidden) {
+            // the page got hidden meanwhile
+            held = { whichSound: record.id };
+        }
+        else if (afterLoadingAction === AFTER_LOADING_PLAY) {
             await play({ whichSound: record.id });
         }
         else if (afterLoadingAction === AFTER_LOADING_SEEK) {
@@ -1544,7 +1608,7 @@ function createQueueChannel(context, settings, createMode) {
     }
     // what the app does while the page is hidden wins over the automatic resume
     const byApp = (action) => (...args) => {
-        pausedByVisibility = false;
+        held = null;
         return action(...args);
     };
     // ---- the channel's volume
@@ -1652,18 +1716,33 @@ function createQueueChannel(context, settings, createMode) {
         usesWebAudio: !isAudioMode,
         isPlaying,
         hide: () => {
+            pageHidden = true;
             haltLeaving();
-            const current = currentRecord();
-            // (pause({ fade }) or stop({ fade }) of the app is on its way)
-            pausedByVisibility = (current === null || current === void 0 ? void 0 : current.state) === SOUND_STATE_PLAYING && current !== (silencing === null || silencing === void 0 ? void 0 : silencing.record);
-            if (pausedByVisibility) {
-                pause().catch(reportError);
+            if (starting !== null) {
+                // a play() that loads or starts its sound: it goes on when the page shows again
+                held = starting.options;
+                if (stopping !== null) {
+                    // (it waits for the declick of a stop(): that one goes on)
+                    starting = null;
+                    return;
+                }
             }
+            else {
+                const current = currentRecord();
+                // (pause({ fade }) or stop({ fade }) of the app is on its way)
+                if (current === null || !isSounding(current) || current === (silencing === null || silencing === void 0 ? void 0 : silencing.record)) {
+                    return;
+                }
+                held = {};
+            }
+            pause().catch(reportError);
         },
         show: () => {
-            if (pausedByVisibility) {
-                pausedByVisibility = false;
-                play().catch(reportError);
+            pageHidden = false;
+            const waiting = held;
+            if (waiting !== null) {
+                held = null;
+                play(waiting).catch(reportError);
             }
         },
         unlock: () => {
@@ -1675,7 +1754,7 @@ function createQueueChannel(context, settings, createMode) {
         },
         dispose: () => {
             removed = true;
-            operation += 1;
+            supersede();
             endProgress();
             for (const record of fades.keys()) {
                 forgetFade(record);
@@ -1911,11 +1990,15 @@ function createSoundsChannel(context, settings, load) {
         }
         endPlay(play, false);
     };
-    // every play that plays keeps its position, true if one did
+    // every play that plays keeps its position, one that still loads waits; true if there was one
     const pauseAll = () => {
         let paused = false;
         for (const play of allPlays()) {
-            if (play.state === 'playing' && play.source !== null) {
+            if (play.state === 'pending') {
+                play.state = 'paused';
+                paused = true;
+            }
+            else if (play.state === 'playing' && play.source !== null) {
                 const source = play.source;
                 play.offset += source.context.currentTime - play.startedAt;
                 play.source = null;
@@ -2374,7 +2457,7 @@ function createAudioElementMode(graph, environment, options) {
             audioElement.src = url;
             audioElement.load();
         }),
-        start: async (sound, position, onEnded) => {
+        start: async (sound, position, onEnded, onOutsideChange) => {
             const slot = slotOf(sound);
             // the player loads a sound before it starts it: one without a slot was released
             if (slot === undefined) {
@@ -2413,6 +2496,26 @@ function createAudioElementMode(graph, environment, options) {
                     onEnded();
                 }
             };
+            // the events arrive late: a pause the mode made, or one before it started again,
+            // finds no playing sound or an element that plays
+            audioElement.onpause = () => {
+                // (an element also pauses right before it ends)
+                if (slot.playingSound === sound && audioElement.paused && !audioElement.ended) {
+                    onOutsideChange === null || onOutsideChange === void 0 ? void 0 : onOutsideChange(false);
+                }
+            };
+            audioElement.onplay = () => {
+                // (only a sound that is paused has the position pause() left it at)
+                if (slot.playingSound === null && slot.loadedSound === sound && slot.pausedAt !== null && !audioElement.paused) {
+                    slot.playingSound = sound;
+                    // a seek while it was paused
+                    if (slot.pausedAt !== sound.position) {
+                        audioElement.currentTime = sound.position;
+                    }
+                    slot.pausedAt = null;
+                    onOutsideChange === null || onOutsideChange === void 0 ? void 0 : onOutsideChange(true);
+                }
+            };
             if (slot.pausedAt !== position) {
                 audioElement.currentTime = position;
             }
@@ -2434,6 +2537,7 @@ function createAudioElementMode(graph, environment, options) {
                 }
                 throw new PlayerError('load_failed', `sound "${String(sound.id)}" could not be played`, { soundId: sound.id, cause: error });
             }
+            slot.warmed = true;
             // Firefox can resolve play() although a pause() came in while it was pending
             return slot.generation === startGeneration;
         },
@@ -2500,14 +2604,19 @@ function createAudioElementMode(graph, environment, options) {
             }
         },
         // synchronous: called during the user interaction
-        // the first element gets created (its first load, in the first user interaction, unlocks
-        // it); the second one only when the channel can need it, warmed: a data: URL of silence
-        // when it has no sound (a Content-Security-Policy needs media-src data: for it)
+        // the first element: an empty one gets a load() without a source, in a user interaction
+        // that is enough for WebKit to let it load and play later (HTMLMediaElement::
+        // prepareForLoad), and a Content-Security-Policy has nothing to refuse; the second one only
+        // when the channel can need it, warmed: a data: URL of silence when it has no sound (a
+        // Content-Security-Policy needs media-src data: for it)
         unlock: (both) => {
-            elementOf(slots[0]);
-            for (const slot of both ? slots.slice(1) : []) {
+            for (const slot of both ? slots : slots.slice(0, 1)) {
                 const element = elementOf(slot);
-                if (!slot.warmed) {
+                if (slot === slots[0] && slot.holder === null) {
+                    // (nothing tells whether it worked: the next unlock loads it again)
+                    element.load();
+                }
+                else if (!slot.warmed) {
                     slot.warmed = true;
                     // an element without a sound plays a moment of silence
                     if (slot.holder === null) {

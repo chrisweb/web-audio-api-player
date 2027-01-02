@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>web-audio-api-player: iPhone test</title>
+    <meta name="robots" content="noindex">
+    <meta name="color-scheme" content="light dark">
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="./demo.css">
+</head>
+<body>
+
+    <header class="top">
+        <p class="name">web-audio-api-player</p>
+        <nav aria-label="Project">
+            <a href="./index.html">Demo page</a>
+        </nav>
+    </header>
+
+    <main>
+
+        <h1>iPhone test</h1>
+        <p>What only a real iPhone or iPad shows. Turn the volume up, and listen: the log can't tell whether you hear something.</p>
+
+        <h2>1. A song that starts long after the tap</h2>
+        <p>Load this page again first. Tap the button once, then don't touch the screen: the song loads and starts <span id="wait"></span> seconds later. Good: you hear it.</p>
+        <div class="controls">
+            <button type="button" id="unlock">Unlock audio</button>
+        </div>
+
+        <h2>2. The microphone while music plays</h2>
+        <p>Play the music, then record. The music changes to the next song in the middle of the recording. Good: the recording works, and the music plays on during and after it.</p>
+        <div class="controls">
+            <button type="button" id="play">Play music</button>
+            <button type="button" id="record">Record 6 seconds</button>
+            <button type="button" id="record-unprepared" class="quiet">Record without setting the audio session</button>
+        </div>
+        <p><audio id="recording" controls></audio></p>
+        <p class="hint">The quiet button shows why the app has to set the audio session: on iOS the log should say InvalidStateError.</p>
+
+        <h2>3. Interruptions</h2>
+        <p>Play the music, then unplug your headphones, or take a phone call. Good: the log says paused when the music stops, and resumed if the phone plays it again. Otherwise the button plays it again.</p>
+        <div class="controls">
+            <button type="button" id="play-again">Play</button>
+            <button type="button" id="pause" class="quiet">Pause</button>
+        </div>
+
+        <h2>Log</h2>
+        <div class="controls">
+            <button type="button" id="copy" class="quiet">Copy the log</button>
+        </div>
+        <pre id="log"></pre>
+
+    </main>
+
+    <script type="module" src="./iphone-test.js"></script>
+</body>
+</html>

@@ -54,6 +54,7 @@ const USED_APIS = [
     'api.AudioContext.createMediaElementSource', 'api.HTMLMediaElement.play.returns_promise', 'api.HTMLMediaElement.pause',
     'api.HTMLMediaElement.load', 'api.HTMLMediaElement.crossOrigin', 'api.HTMLMediaElement.canplaythrough_event',
     'api.HTMLMediaElement.progress_event', 'api.HTMLMediaElement.error_event', 'api.HTMLMediaElement.ended_event',
+    'api.HTMLMediaElement.pause_event', 'api.HTMLMediaElement.play_event', 'api.HTMLMediaElement.paused', 'api.HTMLMediaElement.ended',
     'api.HTMLMediaElement.buffered', 'api.HTMLMediaElement.duration', 'api.HTMLMediaElement.currentTime', 'api.HTMLMediaElement.loop',
     'api.HTMLMediaElement.canPlayType', 'api.HTMLMediaElement.preload', 'api.Element.remove', 'api.Navigator.userAgent',
     // modes/xhr-loader.ts, modes/fetch-loader.ts, modes/abort.ts

@@ -316,7 +316,7 @@ await player.disconnect()
 * `fade`: [number] (default: 0) the crossfade in milliseconds of `play()`, `next()`, `previous()`, `first()` and `last()` when they don't get a fade of their own, see ["crossfade"](#crossfade)
 * `declickTime`: [number] (default: 0, off) **experimental**, a short fade in milliseconds against the click of a sound that stops or starts in the middle of its wave, `25` for example: `pause()`, `stop()`, a start or resume, a seek while the sound plays and a switch to another sound without a crossfade take it, see ["no click on pause and resume"](#no-click-on-pause-and-resume-experimental)
 * `stopOnReset`: [boolean] (default: true) when the queue gets reset (`resetQueue()`) and a sound is currently being played, should the player stop it, or continue playing it as the only sound of the new queue
-* `visibilityWatch`: [boolean] (default: false) if a sound is playing and the page gets hidden (the browser tab goes to the background, the phone gets locked), the sound gets paused or muted (depending on `visibilityHiddenAction`), and played or unmuted again when the page becomes visible, uses the [Page Visibility API](https://developer.mozilla.org/en-US/docs/Web/API/Page_Visibility_API). When your app plays, pauses, stops, mutes or unmutes while the page is hidden, the player doesn't undo that when the page shows again
+* `visibilityWatch`: [boolean] (default: false) if a sound is playing and the page gets hidden (the browser tab goes to the background, the phone gets locked), the sound gets paused or muted (depending on `visibilityHiddenAction`), and played or unmuted again when the page becomes visible, uses the [Page Visibility API](https://developer.mozilla.org/en-US/docs/Web/API/Page_Visibility_API). A `play()` whose sound still loads when the page gets hidden waits: its promise resolves, and the sound starts once the page is visible again (if the browser refuses that, `onError` gets a `play_not_allowed`). When your app plays, pauses, stops, mutes or unmutes while the page is hidden, the player doesn't undo that when the page shows again: a `play()` in a hidden page plays
 * `visibilityHiddenAction`: (default: `VISIBILITY_HIDDEN_ACTION_PAUSE`) what happens when the page gets hidden, `VISIBILITY_HIDDEN_ACTION_PAUSE` pauses the sound, `VISIBILITY_HIDDEN_ACTION_MUTE` lets it play muted
 * `unlockAudioOnFirstUserInteraction`: [boolean] (default: false) this tells the player to unlock audio on the first user interaction it notices in the page, so that you can call `play()` programmatically later, if you prefer to do it yourself use the [player function](#player-functions) `manuallyUnlockAudio()`, for more info check out the chapter ["locked audio"](#locked-audio-autoplay-and-mobile)
 * `playInSilentMode`: [boolean] (default: true) the player plays like a music app, also when the switch of an iPhone or iPad is on silent, in every player mode; set it to false and the switch silences the player, like the sounds of a game, for more info read the chapter ["the silent switch of iOS"](#the-silent-switch-of-ios)
@@ -475,7 +475,7 @@ A sounds channel (its `kind` is `CHANNEL_KIND_SOUNDS`) has what every channel ha
 * `play(sound, options?)` plays a sound (a sound or its id), returns a play right away; a sound that isn't in the channel throws an `invalid_argument` [error](#errors), a sound that fails to load or decode goes to `onError`
 * `playOnce(attributes, options?)` adds a sound, plays it and removes it when the play ended
 * `stopSound(sound, options?)` stops every play of a sound, `stop(options?)` every play of the channel, both fade out first with `{ fade: 1500 }`
-* `pause()` and `resume()` pause and resume every play of the channel, each one continues where it was (the visibility watch uses them too)
+* `pause()` and `resume()` pause and resume every play of the channel, each one continues where it was, one whose sound still loads starts after the `resume()` (the visibility watch uses them too)
 
 The attributes of a sound (the `ChannelSoundAttributes` type): `id` (optional, unique in the channel), `source` (one or several, like the sources of a queue sound), `arrayBuffer` or `audioBuffer` (instead of a source), `gain` (from 0, default 1), `loop` (default false), `maxPlays` (how many plays of the sound at the same time, at the limit the oldest one stops, default: no limit). A sound (the `ChannelSound` type) tells its `id`, `gain`, `loop`, `maxPlays`, `duration` (null until decoded), `audioBuffer`, `isLoaded` and `playing` (how many of its plays haven't ended), `setGain(gain)` changes its gain.
 
@@ -599,8 +599,8 @@ If you hear a click with the fade on, or a fade you don't want, please tell us i
 * `onPlaying(playingPercentage, duration, playTime)`: [function] (optional) called at intervals (`playingProgressIntervalTime`) while the sound plays, `playingPercentage` from 0 to 100, `duration` and `playTime` in seconds
 * `onSeeking(seekingPercentage, duration, playTime)`: [function] (optional) called when the position of the sound changes (`setPosition()`, `setPositionInSeconds()`, a `playTimeOffset` while the sound plays)
 * `onStarted(playTimeOffset)`: [function] (optional) called when the sound starts playing (for the first time, or again after it got stopped or reached its end; after a pause `onResumed` gets called instead)
-* `onPaused(playTime)`: [function] (optional) called when the sound gets paused, `playTime` is the position in seconds
-* `onResumed(playTime)`: [function] (optional) called when the sound plays again after a pause (not after a seek)
+* `onPaused(playTime)`: [function] (optional) called when the sound gets paused, `playTime` is the position in seconds. In `PLAYER_MODE_AUDIO` also when something else than your app pauses it: a phone call, unplugged headphones, a headset button, the lock screen. The player doesn't play it again on its own, the next `play()` resumes it
+* `onResumed(playTime)`: [function] (optional) called when the sound plays again after a pause (not after a seek), in `PLAYER_MODE_AUDIO` also when the browser plays it again, for example after a phone call
 * `onStopped(playTime)`: [function] (optional) called when the sound gets stopped while it played, was paused or seeking (switching to another sound doesn't call it)
 * `onEnded(willPlayNext)`: [function] (optional) called when the sound reaches its end, `willPlayNext` is true when the player will play the next sound of the queue
 
@@ -678,6 +678,21 @@ With the [player option](#player-options) `playInSilentMode` (default: true) the
 With `playInSilentMode: false` the player sets the audio session to `'ambient'`, and the switch silences the player in every mode. Before iOS 16.4 the audio mode still plays while the switch is on silent, a page can't change that.
 
 No browser tells a page whether the switch is on silent (the audio context even says it is running), so the player can't tell you either: pick the behaviour that fits your app. The audio session belongs to the page, the one the player sets also applies to the other sounds of your page.
+
+To record with the microphone while the player plays, set the audio session before you ask for the microphone: Safari refuses `getUserMedia({ audio: true })` with an `InvalidStateError` while the session has the type of the player. The player leaves the types it doesn't use itself (`'play-and-record'`, `'transient'`, `'transient-solo'`) alone, also when another sound starts meanwhile:
+
+```ts
+const session = navigator.audioSession // Safari 16.4 and newer
+const type = session?.type
+if (session) {
+    session.type = 'play-and-record'
+}
+const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+// ... record, stop the tracks of the stream, then:
+if (session) {
+    session.type = type
+}
+```
 
 ### player modes explained
 

@@ -29,6 +29,8 @@ export interface FakeModeControl {
     failStart(id: SoundId, error: unknown): void
     // the sound reaches its end
     end(id: SoundId): void
+    // the browser (or a headset button) paused the sound's audio element or played it again
+    outside(id: SoundId, playing: boolean): void
     setPosition(id: SoundId, seconds: number): void
     nextStartError: unknown
     nextLoadError: unknown
@@ -56,6 +58,7 @@ export function createFakeMode(graph: () => ChannelGraph | null = () => null): {
     const pendingLoads = new Map<SoundId, Pending<void> & { onProgress: ProgressCallback }>()
     const pendingStarts = new Map<SoundId, Pending<boolean>>()
     const endings = new Map<SoundId, () => void>()
+    const outsides = new Map<SoundId, ((playing: boolean) => void) | undefined>()
     let interruptions = 0
     const positions = new Map<SoundId, number>()
     const pendingAudible = new Map<SoundId, () => void>()
@@ -102,6 +105,7 @@ export function createFakeMode(graph: () => ChannelGraph | null = () => null): {
             pendingStarts.delete(id)
         },
         end: (id) => endings.get(id)?.(),
+        outside: (id, playing) => outsides.get(id)?.(playing),
         setPosition: (id, seconds) => { positions.set(id, seconds) },
     }
     // without preloads: the sound that loads or loaded in the one shared element
@@ -130,10 +134,11 @@ export function createFakeMode(graph: () => ChannelGraph | null = () => null): {
                 }
             })
         },
-        start: (sound, position, onEnded) => {
+        start: (sound, position, onEnded, onOutsideChange) => {
             control.calls.push(`start ${String(sound.id)} ${position}`)
             void graph()?.getSoundOutput(sound)
             endings.set(sound.id, onEnded)
+            outsides.set(sound.id, onOutsideChange)
             positions.set(sound.id, position)
             if (control.nextStartError !== null) {
                 const error = control.nextStartError
