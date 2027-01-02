@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 💬 Questions
+    url: https://github.com/chrisweb/web-audio-api-player/discussions
+    about: How to do something with the player, or what fits your app best
+  - name: 📖 Documentation
+    url: https://github.com/chrisweb/web-audio-api-player/tree/beta#readme
+    about: The options, the functions, the errors, and the guide to building a player UI
+  - name: 🔀 Migrating from version 5
+    url: https://github.com/chrisweb/web-audio-api-player/blob/beta/MIGRATION.md
+    about: What changed from version 5 to version 6

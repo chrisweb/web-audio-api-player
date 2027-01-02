@@ -68,9 +68,10 @@ export class Server {
         this.application.use('/static', express.static(ROOTPATH + '/../../../assets'));
 
         // streaming songs
-        this.application.get('/music/:song', (request: ExpressRequest, response: ExpressResponse) => {
+        this.application.get('/music/:song', (request: ExpressRequest<{ song: string }>, response: ExpressResponse) => {
 
-            const fullPath = ROOTPATH + '/../../../assets/music/' + request.params.song
+            // basename, so that only files inside the music folder can get requested
+            const fullPath = ROOTPATH + '/../../../assets/music/' + path.basename(request.params.song)
             const size = fs.statSync(fullPath).size
 
             if (request.method === 'HEAD') {
@@ -78,10 +79,11 @@ export class Server {
                 response.setHeader("accept-ranges", "bytes")
                 response.setHeader("content-length", size)
                 response.end()
+                return
             }
 
             const range = request.headers.range
-            let start, end, contentLength
+            let start, end
 
             if (typeof range !== 'undefined') {
                 const bytesPrefix = "bytes=";
@@ -102,15 +104,10 @@ export class Server {
                         }
                     }
                 }
-            } else {
-                // no range, so this handle it as a static file request
-                contentLength = size
             }
 
             const extension = path.extname(fullPath)
             const mimeType = contentType(extension)
-
-            contentLength = end - start + 1
 
             if (mimeType !== false) {
 
@@ -119,7 +116,7 @@ export class Server {
                     const headers = {
                         'Content-Range': `bytes ${start}-${end}/${size}`,
                         'Accept-Ranges': 'bytes',
-                        'Content-Length': contentLength,
+                        'Content-Length': end - start + 1,
                         'Content-Type': mimeType,
                     }
 
@@ -131,10 +128,11 @@ export class Server {
 
                 } else {
 
+                    // no range, so handle it as a static file request
                     response.sendFile(path.resolve(fullPath), {
                         headers: {
                             'Content-Type': mimeType,
-                            'Content-Length': contentLength
+                            'Content-Length': size
                         }
                     });
 
@@ -166,8 +164,13 @@ export class Server {
 
         const port = process.env.PORT || 35000;
 
-        // Try to start the server, with fallback ports if the main one is in use
-        this.application.listen(port, () => console.log(`Server listening on port ${port}!`))
+        // since express 5 the listen callback also gets called (with the error) if
+        // listening fails, errors get logged by the error event handler below
+        this.application.listen(port, (error?: Error) => {
+            if (!error) {
+                console.log(`Server listening on port ${port}!`);
+            }
+        })
             .on('error', (error: Error) => {
                 if (error.message.includes('EADDRINUSE')) {
                     console.log(`Port ${port} is in use`);

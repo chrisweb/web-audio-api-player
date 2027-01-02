@@ -1,29 +1,31 @@
 {
     "compilerOptions": {
-        "declaration": true,
-        "experimentalDecorators": true,
-        "emitDecoratorMetadata": true,
+        "strict": true,
         "module": "esnext",
         "target": "es2020",
-        "moduleResolution": "node",
+        "moduleResolution": "bundler",
+        // the sources and the unit tests import .ts files, node runs the tests without a build
+        "allowImportingTsExtensions": true,
+        "rewriteRelativeImportExtensions": true,
+        "erasableSyntaxOnly": true,
         "esModuleInterop": true,
         "noImplicitReturns": true,
-        "noImplicitAny": true,
         "noImplicitOverride": true,
         "noFallthroughCasesInSwitch": true,
-        "declarationDir": "dist",
-        "skipDefaultLibCheck": true,
         "resolveJsonModule": true,
-        "allowSyntheticDefaultImports": true,
         "skipLibCheck": true,
+        "types": [
+            "node"
+        ],
         "lib": [
             "es2020",
-            "dom"
-        ],
+            "dom",
+            "dom.iterable"
+        ]
     },
-    "exclude": [
-        "node_modules",
-        "examples",
-        "dist"
+    "include": [
+        "src",
+        "test/unit",
+        "test/types"
     ]
 }
