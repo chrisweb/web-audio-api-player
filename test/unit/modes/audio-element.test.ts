@@ -346,6 +346,55 @@ test('release() stops a sound, disconnects and forgets its gain node, and the el
     await t.restore()
 })
 
+test('unlock() loads the empty first element in the user interaction: iOS unlocks it then, a sound that loads and plays later can play', async () => {
+    const t = await setup()
+    t.mode.unlock?.(false)
+    assert.deepEqual(t.loads, [''])
+    assert.equal(t.elements[0]?.src, '')
+    // nothing tells whether that was a user interaction: the next one loads it again
+    t.mode.unlock?.(false)
+    assert.deepEqual(t.loads, ['', ''])
+    await loaded(t, 'a')
+    t.mode.unlock?.(false)
+    assert.equal(t.loads.length, 3)
+    await t.restore()
+})
+
+test('unlock() plays and pauses a first element that holds a sound but never played (iOS: a sound that started to load before the first user interaction never finishes without it), once, without a data: URL', async () => {
+    const t = await setup()
+    const calls: string[] = []
+    t.setPlay(() => {
+        calls.push('play')
+        return Promise.resolve()
+    })
+    const sound = t.sound('a')
+    const loading = t.mode.load(sound, signal(), () => {})
+    t.element.pause = () => { calls.push('pause') }
+    t.mode.unlock?.(false)
+    assert.deepEqual(calls, ['play', 'pause'])
+    assert.ok(t.element.src.endsWith('/a.mp3'))
+    t.mode.unlock?.(false)
+    assert.deepEqual(calls, ['play', 'pause'])
+    t.fire('canplaythrough')
+    await loading
+    await t.restore()
+})
+
+test('unlock() leaves an element alone that already played', async () => {
+    const t = await setup()
+    let plays = 0
+    t.setPlay(() => {
+        plays += 1
+        return Promise.resolve()
+    })
+    const sound = await loaded(t, 'a')
+    await t.mode.start(sound, 0, () => {})
+    t.mode.pause(sound)
+    t.mode.unlock?.(false)
+    assert.equal(plays, 1)
+    await t.restore()
+})
+
 test('unlock(false) creates the first element only, unlock(true) also warms the second one in the same instant (iOS): a play() and a pause(), once', async () => {
     const t = await setup()
     const calls: string[] = []
@@ -551,5 +600,92 @@ test('a resume after pause() plays on where the element stopped, without a seek 
     t.mode.stop(sound)
     await t.mode.start(sound, 0, () => {})
     assert.deepEqual(t.seeks, [7, 8, 0])
+    await t.restore()
+})
+
+test('a pause of the element that the mode didn\'t make gets reported, and when the element plays again', async () => {
+    const t = await setup()
+    const changes: boolean[] = []
+    const sound = await loaded(t, 'a')
+    let paused = false
+    Object.defineProperty(t.element, 'paused', { get: () => paused })
+    await t.mode.start(sound, 0, () => {}, (playing) => {
+        changes.push(playing)
+        // (what the player does)
+        if (!playing) {
+            t.mode.pause(sound)
+        }
+    })
+    paused = true
+    t.fire('pause')
+    assert.deepEqual(changes, [false])
+    // the browser plays it again (iOS after a phone call)
+    paused = false
+    t.fire('play')
+    assert.deepEqual(changes, [false, true])
+    // it counts as playing again: the next pause from outside too
+    paused = true
+    t.fire('pause')
+    assert.deepEqual(changes, [false, true, false])
+    await t.restore()
+})
+
+test('an element that plays again from outside after a seek while its sound was paused plays from the new position', async () => {
+    const t = await setup()
+    const sound = await loaded(t, 'a')
+    let paused = false
+    Object.defineProperty(t.element, 'paused', { get: () => paused })
+    await t.mode.start(sound, 0, () => {}, () => {})
+    t.element.currentTime = 3
+    sound.position = t.mode.pause(sound)
+    t.seeks.length = 0
+    t.fire('play')
+    assert.deepEqual(t.seeks, [])
+    t.mode.pause(sound)
+    // (the player keeps the position of a seek while paused in the record)
+    sound.position = 8
+    t.fire('play')
+    assert.deepEqual(t.seeks, [8])
+    paused = true
+    await t.restore()
+})
+
+test('the mode\'s own pauses and starts, and the pause right before the end, are not reported as from outside', async () => {
+    const t = await setup()
+    const changes: boolean[] = []
+    let ends = 0
+    const sound = await loaded(t, 'a')
+    let paused = false
+    let ended = false
+    Object.defineProperty(t.element, 'paused', { get: () => paused })
+    Object.defineProperty(t.element, 'ended', { get: () => ended })
+    const start = () => t.mode.start(sound, 0, () => { ends += 1 }, (playing) => changes.push(playing))
+    await start()
+    t.fire('play')
+    // the events arrive late: after the mode paused, and after it started again
+    t.mode.pause(sound)
+    paused = true
+    t.fire('pause')
+    paused = false
+    await start()
+    t.fire('pause')
+    t.fire('play')
+    // the element pauses at its end, then it ends
+    paused = true
+    ended = true
+    t.fire('pause')
+    t.element.onended?.(new t.browser.window.Event('ended') as unknown as Event)
+    assert.equal(ends, 1)
+    // played again after its end: the sound isn't paused
+    ended = false
+    paused = false
+    t.fire('play')
+    assert.deepEqual(changes, [])
+    // a stopped sound: an element that plays then isn't heard
+    await start()
+    t.mode.stop(sound)
+    paused = false
+    t.fire('play')
+    assert.deepEqual(changes, [])
     await t.restore()
 })

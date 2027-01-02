@@ -446,3 +446,26 @@ test('a sound without a playable source fails every load, each load tries again'
     assert.ok(checks > first)
     await t.restore()
 })
+
+test('the page gets hidden while a sound loads (visibility watch): its play waits, and starts once the page shows again', async () => {
+    const buffers: ((data: ArrayBuffer) => void)[] = []
+    const t = createTestPlayer({ visibilityWatch: true }, {}, (environment) => ({
+        ...environment,
+        fetch: (() => new Promise<Response>((resolve) => {
+            buffers.push((data) => { resolve({ ok: true, status: 200, headers: new Headers(), body: null, arrayBuffer: async () => data } as unknown as Response) })
+        })) as typeof fetch,
+    }))
+    const effects = t.player.addSoundsChannel({ name: 'effects' })
+    effects.addSound({ id: 'ding', source: { url: 'ding.mp3', codec: 'mp3' } })
+    const ding = effects.play('ding')
+    await settle()
+    t.hide(true)
+    buffers[0]?.(new ArrayBuffer(8))
+    await sleep(20)
+    assert.equal(running(t).length, 0)
+    assert.equal(ding.ended, false)
+    t.hide(false)
+    await sleep(20)
+    assert.equal(running(t).length, 1)
+    await t.restore()
+})

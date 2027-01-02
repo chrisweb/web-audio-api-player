@@ -520,3 +520,116 @@ test('a superseded play() resolves, also when its audio context did not start', 
     assert.equal(await playing, sound)
     await t.restore()
 })
+
+test('play() right after a stop() that cancelled the load of the sound: it loads again and plays (React Strict Mode runs effects twice)', async () => {
+    const t = createTestPlayer()
+    t.control.manualLoads = true
+    const sound = t.add('a')
+    const first = t.player.play()
+    const stopping = t.player.stop()
+    const second = t.player.play()
+    await settle()
+    // the cancelled load ended meanwhile: it changes nothing for the new one
+    assert.equal(sound.state, LOADING)
+    t.control.finishLoad('a')
+    await Promise.all([first, stopping, second])
+    assert.equal(sound.state, PLAYING)
+    assert.deepEqual(t.control.calls.filter((call) => call.startsWith('load') || call.startsWith('start')), ['load a', 'load a', 'start a 0'])
+    await t.restore()
+})
+
+test('play() of a sound, of another one and of the first one again while they load: the first one plays', async () => {
+    const t = createTestPlayer()
+    t.control.manualLoads = true
+    const a = t.add('a')
+    const b = t.add('b')
+    const plays = [t.player.play({ whichSound: 'a' }), t.player.play({ whichSound: 'b' }), t.player.play({ whichSound: 'a' })]
+    await settle()
+    t.control.finishLoad('a')
+    await Promise.all(plays)
+    assert.deepEqual([a.state, b.state], [PLAYING, STOPPED])
+    await t.restore()
+})
+
+test('an audio element paused from outside (the browser, a headset button): the sound is paused, with onPaused, the next play() resumes it', async () => {
+    const t = createTestPlayer()
+    const calls: string[] = []
+    const sound = t.add('a', { onPaused: (position: number) => calls.push(`paused ${position}`), onResumed: (position: number) => calls.push(`resumed ${position}`) })
+    await t.player.play()
+    t.control.setPosition('a', 3)
+    t.control.outside('a', false)
+    assert.equal(sound.state, PAUSED)
+    assert.equal(sound.getCurrentTime(), 3)
+    await t.player.play()
+    assert.equal(sound.state, PLAYING)
+    assert.deepEqual(calls, ['paused 3', 'resumed 3'])
+    assert.deepEqual(t.control.calls.filter((call) => call.startsWith('start')), ['start a 0', 'start a 3'])
+    await t.restore()
+})
+
+test('an audio element that plays again from outside (iOS after a phone call, the lock screen): the sound plays, at full gain, with onResumed', async () => {
+    const t = createTestPlayer()
+    const calls: string[] = []
+    const sound = t.add('a', { onPaused: () => calls.push('paused'), onResumed: (position: number) => calls.push(`resumed ${position}`) })
+    await t.player.play()
+    // (the fade of the pause left its gain at 0)
+    await t.player.pause({ fade: 20 })
+    t.control.setPosition('a', 4)
+    t.control.outside('a', true)
+    await settle()
+    assert.equal(sound.state, PLAYING)
+    assert.deepEqual(calls, ['paused', 'resumed 4'])
+    const automation = await t.automationOf('a')
+    assert.equal(automation[automation.length - 1]?.[1], 1)
+    // a sound that stopped stays stopped
+    await t.player.stop()
+    t.control.outside('a', true)
+    assert.equal(sound.state, STOPPED)
+    await t.restore()
+})
+
+test('an audio element that plays again from outside starts the audio context again, suspended since another channel stopped', async () => {
+    const t = createTestPlayer()
+    t.add('a')
+    const voices = t.player.addQueueChannel({ name: 'voices' })
+    voices.addSoundToQueue({ soundAttributes: { id: 'v', source: { url: 'v.mp3', codec: 'mp3' } } })
+    await t.player.play()
+    await t.player.pause()
+    await voices.play()
+    await voices.stop()
+    const context = await t.player.getAudioContext()
+    assert.equal(context.state, 'suspended')
+    t.control.outside('a', true)
+    await settle()
+    assert.equal(context.state, 'running')
+    await t.restore()
+})
+
+test('an audio element paused from outside while stop({ fade }) fades it out: it still stops', async () => {
+    const t = createTestPlayer()
+    const calls: string[] = []
+    const sound = t.add('a', { onPaused: () => calls.push('paused'), onStopped: () => calls.push('stopped') })
+    await t.player.play()
+    const stopping = t.player.stop({ fade: 20 })
+    t.control.outside('a', false)
+    await stopping
+    assert.equal(sound.state, STOPPED)
+    assert.deepEqual(calls, ['stopped'])
+    await t.restore()
+})
+
+test('an audio element paused from outside while a crossfade replaces its sound: it stops, the new sound plays', async () => {
+    const t = createTestPlayer({ fade: 50 })
+    const a = t.add('a')
+    const b = t.add('b')
+    await t.player.play()
+    t.control.manualLoads = true
+    const playing = t.player.next()
+    await settle()
+    t.control.outside('a', false)
+    assert.equal(a.state, STOPPED)
+    t.control.finishLoad('b')
+    await playing
+    assert.equal(b.state, PLAYING)
+    await t.restore()
+})

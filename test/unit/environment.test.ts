@@ -127,6 +127,25 @@ test('fetch comes from the browser, and support says whether there is one', asyn
     await browser.restore()
 })
 
+test('setAudioSessionType leaves a type alone that the app set for something else (a recording: WebKit refuses the microphone with any other type)', async () => {
+    const browser = installBrowser()
+    const audioSession = { type: 'auto' }
+    const environment = browserEnvironment({ ...browser.window, document: browser.window.document, navigator: { audioSession } } as unknown as typeof globalThis)
+    for (const type of ['play-and-record', 'transient', 'transient-solo']) {
+        audioSession.type = type
+        // (the page has an audio session: no silent element)
+        assert.equal(environment.setAudioSessionType('playback'), true)
+        assert.equal(audioSession.type, type)
+    }
+    // the recording is over: the player's types again
+    for (const type of ['auto', 'ambient']) {
+        audioSession.type = type
+        environment.setAudioSessionType('playback')
+        assert.equal(audioSession.type, 'playback')
+    }
+    await browser.restore()
+})
+
 test('setAudioSessionType sets the audio session of the page where Safari has one (16.4), isAppleMobile finds iPhones and iPads', async () => {
     const browser = installBrowser()
     const withNavigator = (navigator: unknown) => browserEnvironment({ ...browser.window, document: browser.window.document, navigator } as unknown as typeof globalThis)

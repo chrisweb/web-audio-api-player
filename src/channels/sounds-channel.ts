@@ -280,11 +280,14 @@ export function createSoundsChannel(context: ChannelContext, settings: SoundsCha
         endPlay(play, false)
     }
 
-    // every play that plays keeps its position, true if one did
+    // every play that plays keeps its position, one that still loads waits; true if there was one
     const pauseAll = (): boolean => {
         let paused = false
         for (const play of allPlays()) {
-            if (play.state === 'playing' && play.source !== null) {
+            if (play.state === 'pending') {
+                play.state = 'paused'
+                paused = true
+            } else if (play.state === 'playing' && play.source !== null) {
                 const source = play.source
                 play.offset += source.context.currentTime - play.startedAt
                 play.source = null

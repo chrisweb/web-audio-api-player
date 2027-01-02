@@ -2,6 +2,7 @@ import { test, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { AudioContext as MockAudioContext } from 'standardized-audio-context-mock'
 import { createTestPlayer, cleanupPlayers, settle } from '../helpers/player.ts'
+import { PlayerError } from '../../../src/errors.ts'
 import { createPlayer } from '../../../src/player.ts'
 import { createPlayerWithEnvironment, isSupported, isSupportedIn } from '../../../src/player.ts'
 import { browserEnvironment } from '../../../src/environment.ts'
@@ -10,6 +11,7 @@ import { countListeners } from '../helpers/listeners.ts'
 import {
     SOUND_STATE_PLAYING as PLAYING,
     SOUND_STATE_PAUSED as PAUSED,
+    AFTER_LOADING_PLAY,
     VISIBILITY_HIDDEN_ACTION_MUTE,
     VISIBILITY_HIDDEN_ACTION_PAUSE,
     PLAYER_MODE_AJAX,
@@ -154,6 +156,184 @@ test('visibility watch can mute instead, and be switched off', async () => {
     t.player.setVisibilityWatch(false)
     t.player.setVisibilityWatch(false)
     assert.equal(listeners.count('visibilitychange'), 0)
+    await t.restore()
+})
+
+test('the page gets hidden while a sound loads or starts: it waits, and plays once the page shows again', async () => {
+    for (const phase of ['load', 'start'] as const) {
+        const t = createTestPlayer({ visibilityWatch: true })
+        t.control.manualLoads = phase === 'load'
+        t.control.manualStarts = phase === 'start'
+        const a = t.add('a')
+        const playing = t.player.play()
+        await settle()
+        t.hide(true)
+        t.control.finishLoad('a')
+        t.control.finishStart('a')
+        await playing
+        await settle()
+        assert.equal(a.state, 'sound_state_stopped', phase)
+        t.control.manualStarts = false
+        t.hide(false)
+        await settle()
+        assert.equal(a.state, PLAYING, phase)
+        await t.restore()
+    }
+})
+
+test('the page gets hidden while the next sound of a crossfade loads: both are silent, then only the new one plays, with its fade', async () => {
+    const t = createTestPlayer({ visibilityWatch: true })
+    const a = t.add('a')
+    const b = t.add('b')
+    await t.player.play()
+    t.control.manualLoads = true
+    const playing = t.player.play({ whichSound: 'b', fade: 80 })
+    await settle()
+    t.hide(true)
+    t.control.finishLoad('b')
+    await playing
+    await settle()
+    assert.deepEqual([a.state, b.state], ['sound_state_stopped', 'sound_state_stopped'])
+    t.hide(false)
+    await settle()
+    assert.deepEqual([a.state, b.state], ['sound_state_stopped', PLAYING])
+    // (it starts at gain 0 and ramps up)
+    assert.ok((await t.automationOf('b')).some(([method]) => method === 'linearRampToValueAtTime'))
+    await t.restore()
+})
+
+test('the page gets hidden while a sound loads: a stop() or a resetQueue() of the app meanwhile wins', async () => {
+    for (const action of ['stop', 'resetQueue'] as const) {
+        const t = createTestPlayer({ visibilityWatch: true })
+        t.control.manualLoads = true
+        t.add('a')
+        const playing = t.player.play()
+        await settle()
+        t.hide(true)
+        await t.player[action]()
+        await playing
+        t.control.manualLoads = false
+        const b = t.add('b')
+        t.hide(false)
+        await settle()
+        assert.equal(b.state, 'sound_state_stopped', action)
+        assert.equal(t.control.calls.some((call) => call.startsWith('start')), false, action)
+        await t.restore()
+    }
+})
+
+test('a play() that waited for the page to show again and that the browser refuses reaches onError', async () => {
+    const errors: PlayerError[] = []
+    const t = createTestPlayer({ visibilityWatch: true, onError: (error) => errors.push(error) })
+    t.control.manualLoads = true
+    t.add('a')
+    const playing = t.player.play()
+    await settle()
+    t.hide(true)
+    t.control.finishLoad('a')
+    await playing
+    t.control.nextStartError = new PlayerError('play_not_allowed', 'locked')
+    t.hide(false)
+    await settle()
+    assert.deepEqual(errors.map((error) => error.code), ['play_not_allowed'])
+    await t.restore()
+})
+
+test('loadSound() with AFTER_LOADING_PLAY, the page gets hidden while it loads: it plays once the page shows again', async () => {
+    const t = createTestPlayer({ visibilityWatch: true })
+    const a = t.add('a')
+    const b = t.add('b')
+    await t.player.play()
+    t.control.manualLoads = true
+    const loading = t.player.loadSound('b', AFTER_LOADING_PLAY)
+    await settle()
+    t.hide(true)
+    t.control.finishLoad('b')
+    await loading
+    await settle()
+    assert.deepEqual([a.state, b.state], [PAUSED, 'sound_state_stopped'])
+    t.hide(false)
+    await settle()
+    assert.deepEqual([a.state, b.state], ['sound_state_stopped', PLAYING])
+    // asked for while the page is hidden: the app wins, it plays
+    t.hide(true)
+    await settle()
+    t.add('c')
+    t.control.manualLoads = false
+    await t.player.loadSound('c', AFTER_LOADING_PLAY)
+    assert.equal(t.player.getCurrentSound()?.id, 'c')
+    assert.equal(t.player.getCurrentSound()?.state, PLAYING)
+    await t.restore()
+})
+
+test('the page gets hidden while a playing sound seeks: it pauses at the seek target', async () => {
+    const t = createTestPlayer({ visibilityWatch: true })
+    t.control.lazySeek = true
+    const a = t.add('a')
+    await t.player.play()
+    const seeking = t.player.setPositionInSeconds(6)
+    t.hide(true)
+    await seeking
+    assert.equal(a.state, PAUSED)
+    t.hide(false)
+    await settle()
+    assert.equal(a.state, PLAYING)
+    assert.ok(t.control.calls.includes('start a 6'))
+    await t.restore()
+})
+
+test('stop() then play() with a declick: the page getting hidden, or a pause(), before the play went on', async () => {
+    for (const action of ['hide', 'pause'] as const) {
+        const t = createTestPlayer({ visibilityWatch: true, declickTime: 25 })
+        const a = t.add('a')
+        t.add('b')
+        await t.player.play()
+        const stopping = t.player.stop()
+        const playing = t.player.play({ whichSound: 'b' })
+        // (the declick is short: right away)
+        if (action === 'hide') {
+            t.hide(true)
+        } else {
+            await t.player.pause()
+        }
+        await Promise.all([stopping, playing])
+        await new Promise((resolve) => { setTimeout(resolve, 150) })
+        assert.notEqual(a.state, PLAYING, action)
+        assert.equal(t.control.calls.some((call) => call.startsWith('start b')), false, action)
+        t.hide(false)
+        await new Promise((resolve) => { setTimeout(resolve, 150) })
+        assert.equal(t.control.calls.some((call) => call.startsWith('start b')), action === 'hide', action)
+        await t.restore()
+    }
+})
+
+test('stop() then play() with a declick, then resetQueue(): the play doesn\'t start a sound of the new queue', async () => {
+    const t = createTestPlayer({ declickTime: 25 })
+    t.add('a')
+    await t.player.play()
+    const stopping = t.player.stop()
+    const playing = t.player.play()
+    await t.player.resetQueue()
+    assert.equal(await playing, null)
+    await stopping
+    const b = t.add('b')
+    await settle()
+    assert.equal(b.state, 'sound_state_stopped')
+    await t.restore()
+})
+
+test('the lock screen plays a sound the hidden page paused, then pauses it: it stays paused when the page shows again', async () => {
+    const t = createTestPlayer({ visibilityWatch: true })
+    const a = t.add('a')
+    await t.player.play()
+    t.hide(true)
+    await settle()
+    t.control.outside('a', true)
+    assert.equal(a.state, PLAYING)
+    t.control.outside('a', false)
+    t.hide(false)
+    await settle()
+    assert.equal(a.state, PAUSED)
     await t.restore()
 })
 

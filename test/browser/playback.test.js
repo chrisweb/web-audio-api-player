@@ -14,6 +14,50 @@ for (const browserName of browserNames()) {
             afterEach(closePages)
             after(async () => { await browser.close() })
 
+            test('an audio element paused and played from outside: the sound follows, the player\'s own pauses and the end count once', async () => {
+                const { result: r, errors } = await runInPlayerPage(browser, build, async () => {
+                    const { createPlayer } = await import('/player.js')
+                    const p = createPlayer({ loadPlayerMode: 'player_mode_audio', persistVolume: false })
+                    const calls = []
+                    const s = p.addSoundToQueue({ soundAttributes: {
+                        source: { url: wavUrl(3), codec: 'wav' },
+                        onPaused: () => calls.push('paused'),
+                        onResumed: () => calls.push('resumed'),
+                        onEnded: () => calls.push('ended'),
+                    } })
+                    await p.play(); await sleep(200)
+                    s.audioElement.pause()
+                    await waitFor(() => s.state !== 'sound_state_playing')
+                    const paused = s.state
+                    await p.play()
+                    const before = snap(s).real
+                    await sleep(300)
+                    const resumed = { state: s.state, moved: snap(s).real - before }
+                    s.audioElement.pause()
+                    await waitFor(() => s.state !== 'sound_state_playing')
+                    await s.audioElement.play()
+                    await waitFor(() => s.state === 'sound_state_playing')
+                    const playedOutside = s.state
+                    const outside = calls.splice(0)
+                    // the player's own, quickly
+                    await p.pause(); await p.play(); await p.pause(); await p.play(); await sleep(200)
+                    const own = calls.splice(0)
+                    await p.setPositionInSeconds(2.7)
+                    await waitFor(() => s.state === 'sound_state_stopped')
+                    await sleep(100)
+                    return { paused, resumed, playedOutside, outside, own, end: calls, state: s.state }
+                })
+                assert.equal(r.paused, PAUSED)
+                assert.equal(r.resumed.state, PLAYING)
+                assert.ok(near(r.resumed.moved, 0.3, 0.2), JSON.stringify(r))
+                assert.equal(r.playedOutside, PLAYING)
+                assert.deepEqual(r.outside, ['paused', 'resumed', 'paused', 'resumed'])
+                assert.deepEqual(r.own, ['paused', 'resumed', 'paused', 'resumed'])
+                assert.deepEqual(r.end, ['ended'])
+                assert.equal(r.state, STOPPED)
+                assert.deepEqual(errors, [])
+            })
+
             for (const mode of MODES) {
                 test(`play() resolves once the sound plays [${mode}]`, async () => {
                     const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
@@ -52,6 +96,33 @@ for (const browserName of browserNames()) {
                     assert.equal(r.outcome, 'resolved', JSON.stringify(r))
                     assert.equal(r.state, PLAYING)
                     assert.ok(r.waited >= 1400, JSON.stringify(r))
+                    assert.deepEqual(errors, [])
+                })
+
+                test(`play() after the load of its sound got cancelled in the same tick plays [${mode}]`, async () => {
+                    const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
+                        const { createPlayer } = await import('/player.js')
+                        const states = {}
+                        const sequences = {
+                            stop: (p) => [p.play({ whichSound: 'a' }), p.stop(), p.play({ whichSound: 'a' })],
+                            other: (p) => [p.play({ whichSound: 'a' }), p.play({ whichSound: 'b' }), p.play({ whichSound: 'a' })],
+                            load: (p) => [p.loadSound('a'), p.stop(), p.play({ whichSound: 'a' })],
+                        }
+                        for (const [name, run] of Object.entries(sequences)) {
+                            const p = createPlayer({ loadPlayerMode: mode, persistVolume: false })
+                            const [a, b] = ['a', 'b'].map((id) => p.addSoundToQueue({ soundAttributes: { id, source: { url: wavUrl(3), codec: 'wav' } } }))
+                            await Promise.all(run(p))
+                            const before = snap(a).real
+                            await sleep(300)
+                            states[name] = { a: a.state, b: b.state, moved: snap(a).real - before }
+                            await p.disconnect()
+                        }
+                        return states
+                    }, mode)
+                    for (const [name, { a, b, moved }] of Object.entries(r)) {
+                        assert.deepEqual([a, b], [PLAYING, STOPPED], name)
+                        assert.ok(near(moved, 0.3, 0.2), JSON.stringify(r))
+                    }
                     assert.deepEqual(errors, [])
                 })
 

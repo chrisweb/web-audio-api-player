@@ -48,6 +48,35 @@ for (const browserName of browserNames()) {
                 assert.deepEqual(errors, [])
             })
 
+            for (const mode of MODES) {
+                test(`the page gets hidden while a sound loads: it plays once the page shows again, a crossfade too [${mode}]`, async () => {
+                    const { result: r, errors } = await runInPlayerPage(browser, build, async (mode) => {
+                        const { createPlayer } = await import('/player.js')
+                        const p = createPlayer({ loadPlayerMode: mode, persistVolume: false, visibilityWatch: true, fade: 200 })
+                        const [a, b] = ['a', 'b'].map((id) => p.addSoundToQueue({ soundAttributes: { id, loop: true, source: { url: wavUrl(3), codec: 'wav' } } }))
+                        const states = () => [a.state, b.state]
+                        const first = p.play()
+                        hide(true); await first; await sleep(400)
+                        const loading = states()
+                        hide(false); await waitPlaying(a)
+                        const shown = states()
+                        await sleep(300)
+                        const second = p.play({ whichSound: 'b' })
+                        hide(true); await second; await sleep(400)
+                        const crossfade = states()
+                        hide(false); await waitPlaying(b); await sleep(300)
+                        return { loading, shown, crossfade, after: states() }
+                    }, mode)
+                    assert.deepEqual(r, {
+                        loading: [STOPPED, STOPPED],
+                        shown: [PLAYING, STOPPED],
+                        crossfade: [STOPPED, STOPPED],
+                        after: [STOPPED, PLAYING],
+                    })
+                    assert.deepEqual(errors, [])
+                })
+            }
+
             test(`setVisibilityWatch(false) removes the listener [${AUDIO}]`, async () => {
                 const { result: r, errors, countListeners } = await runInPlayerPage(browser, build, async (mode) => {
                     const { createPlayer } = await import('/player.js')
